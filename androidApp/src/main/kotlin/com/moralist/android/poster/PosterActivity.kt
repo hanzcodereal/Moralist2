@@ -24,6 +24,10 @@ import androidx.compose.material3.Checkbox
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.collectAsState
 import com.moralist.shared.db.MusicDatabase
+import com.moralist.shared.model.SongItem
+import com.moralist.shared.state.GlobalYouTubeRepository
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.delay
 import org.koin.compose.koinInject
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -53,6 +57,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -119,6 +124,13 @@ import com.moralist.shared.generated.resources.poster_fmt_wide
 import com.moralist.shared.generated.resources.poster_format
 import com.moralist.shared.generated.resources.poster_glass
 import com.moralist.shared.generated.resources.poster_glass_clear
+import com.moralist.shared.generated.resources.poster_hd
+import com.moralist.shared.generated.resources.poster_hd_hint
+import com.moralist.shared.generated.resources.poster_glass_liquid
+import com.moralist.shared.generated.resources.poster_card_tilt_x
+import com.moralist.shared.generated.resources.poster_card_tilt_y
+import com.moralist.shared.generated.resources.poster_card_volume
+import com.moralist.shared.generated.resources.poster_searching
 import com.moralist.shared.generated.resources.poster_glass_dark
 import com.moralist.shared.generated.resources.poster_glass_milk
 import com.moralist.shared.generated.resources.poster_glass_smoked
@@ -195,11 +207,11 @@ class PosterActivity : ComponentActivity() {
     }
 }
 
-private enum class PosterTab { SONGS, CARDS, PHOTO, STYLE, TEXT, EXPORT }
+internal enum class PosterTab { SONGS, CARDS, PHOTO, STYLE, TEXT, EXPORT }
 
-private enum class PosterOutput { PICTURE, MOTION, VIDEO }
+internal enum class PosterOutput { PICTURE, MOTION, VIDEO }
 
-private val textPalette =
+internal val textPalette =
     listOf(
         Color.White.toArgb(),
         Color.Black.toArgb(),
@@ -221,6 +233,8 @@ private fun PosterScreen(
             PosterState().also {
                 it.songs.addAll(PosterDraft.songs)
                 it.logo = loadAppLogo(context)
+                loadFont(context, "fonts/Inter-Regular.otf")?.let { font -> it.fontRegular = font }
+                loadFont(context, "fonts/Inter-SemiBold.otf")?.let { font -> it.fontSemi = font }
                 it.appName = loadAppName(context)
                 it.syncCards()
             }
@@ -232,6 +246,7 @@ private fun PosterScreen(
     var exportProgress by remember { mutableIntStateOf(-1) }
     var output by remember { mutableStateOf(PosterOutput.PICTURE) }
     var seconds by remember { mutableIntStateOf(6) }
+    var hdExport by remember { mutableStateOf(true) }
     var pendingAction by remember { mutableStateOf<(() -> Unit)?>(null) }
 
     val savedText = stringResource(Res.string.poster_saved)
@@ -275,12 +290,65 @@ private fun PosterScreen(
             }
         }
 
-    fun save() {
+    fun runExport(
+        share: Boolean,
+        forced: PosterOutput? = null,
+    ) {
+        val kind = forced ?: output
+        val hd = hdExport
         scope.launch {
             busy = true
-            val ok = PosterExport.saveToGallery(context, PosterExport.render(state))
-            Toast.makeText(context, if (ok) savedText else saveFailedText, Toast.LENGTH_SHORT).show()
-            busy = false
+            exportProgress = 0
+            val originalPhoto = state.photo
+            val originalCutout = state.cutout
+            var swapped = false
+            try {
+                if (hd && originalPhoto != null && max(originalPhoto.width, originalPhoto.height) < 1400) {
+                    val enhanced = PosterAi.enhance(context, originalPhoto) { exportProgress = it * 4 / 10 }
+                    if (enhanced != null) {
+                        state.photo = enhanced
+                        if (state.cutoutOn && originalCutout != null) state.cutout = PosterAi.combine(enhanced, originalCutout)
+                        swapped = true
+                    } else {
+                        Toast.makeText(context, enhanceFailedText, Toast.LENGTH_SHORT).show()
+                    }
+                }
+                exportProgress = 40
+                when (kind) {
+                    PosterOutput.PICTURE -> {
+                        val bitmap = PosterExport.render(state, if (hd) 2f else 1f)
+                        exportProgress = 85
+                        if (share) {
+                            if (!PosterExport.share(context, bitmap, shareTitle)) Toast.makeText(context, exportFailedText, Toast.LENGTH_SHORT).show()
+                        } else {
+                            val ok = PosterExport.saveToGallery(context, bitmap)
+                            Toast.makeText(context, if (ok) savedText else saveFailedText, Toast.LENGTH_SHORT).show()
+                        }
+                    }
+                    PosterOutput.MOTION -> {
+                        val ok = PosterVideo.makeMotionPhoto(context, state, hd) { exportProgress = 40 + it * 6 / 10 }
+                        Toast.makeText(context, if (ok) savedMotionText else exportFailedText, Toast.LENGTH_SHORT).show()
+                    }
+                    PosterOutput.VIDEO -> {
+                        val file: File? = PosterVideo.makeVideo(context, state, seconds, hd) { exportProgress = 40 + it * 6 / 10 }
+                        if (file == null) {
+                            Toast.makeText(context, exportFailedText, Toast.LENGTH_SHORT).show()
+                        } else if (share) {
+                            PosterVideo.shareVideo(context, file, shareTitle)
+                        } else {
+                            val ok = PosterVideo.saveVideo(context, file)
+                            Toast.makeText(context, if (ok) savedVideoText else saveFailedText, Toast.LENGTH_SHORT).show()
+                        }
+                    }
+                }
+            } finally {
+                if (swapped) {
+                    state.photo = originalPhoto
+                    state.cutout = originalCutout
+                }
+                exportProgress = -1
+                busy = false
+            }
         }
     }
 
@@ -302,7 +370,7 @@ private fun PosterScreen(
         }
     }
 
-    fun requestSave() = withStoragePermission { save() }
+    fun requestSave() = withStoragePermission { runExport(false, PosterOutput.PICTURE) }
 
     fun runCutout() {
         if (state.cutout != null) {
@@ -320,57 +388,6 @@ private fun PosterScreen(
                 state.cutout = result
                 state.cutoutOn = true
             }
-        }
-    }
-
-    fun runEnhance() {
-        val photo = state.photo ?: return
-        scope.launch {
-            aiProgress = 0
-            val result = PosterAi.enhance(context, photo) { aiProgress = it }
-            aiProgress = -1
-            if (result == null) {
-                Toast.makeText(context, enhanceFailedText, Toast.LENGTH_LONG).show()
-            } else {
-                state.photo = result
-                state.cutout = null
-                state.cutoutOn = false
-            }
-        }
-    }
-
-    fun runExport(share: Boolean) {
-        scope.launch {
-            exportProgress = 0
-            busy = true
-            when (output) {
-                PosterOutput.PICTURE -> {
-                    val bitmap = PosterExport.render(state)
-                    if (share) {
-                        if (!PosterExport.share(context, bitmap, shareTitle)) Toast.makeText(context, exportFailedText, Toast.LENGTH_SHORT).show()
-                    } else {
-                        val ok = PosterExport.saveToGallery(context, bitmap)
-                        Toast.makeText(context, if (ok) savedText else saveFailedText, Toast.LENGTH_SHORT).show()
-                    }
-                }
-                PosterOutput.MOTION -> {
-                    val ok = PosterVideo.makeMotionPhoto(context, state) { exportProgress = it }
-                    Toast.makeText(context, if (ok) savedMotionText else exportFailedText, Toast.LENGTH_SHORT).show()
-                }
-                PosterOutput.VIDEO -> {
-                    val file: File? = PosterVideo.makeVideo(context, state, seconds) { exportProgress = it }
-                    if (file == null) {
-                        Toast.makeText(context, exportFailedText, Toast.LENGTH_SHORT).show()
-                    } else if (share) {
-                        PosterVideo.shareVideo(context, file, shareTitle)
-                    } else {
-                        val ok = PosterVideo.saveVideo(context, file)
-                        Toast.makeText(context, if (ok) savedVideoText else saveFailedText, Toast.LENGTH_SHORT).show()
-                    }
-                }
-            }
-            exportProgress = -1
-            busy = false
         }
     }
 
@@ -393,14 +410,7 @@ private fun PosterScreen(
             )
             IconButton(
                 enabled = !busy && state.songs.isNotEmpty(),
-                onClick = {
-                    scope.launch {
-                        busy = true
-                        val ok = PosterExport.share(context, PosterExport.render(state), shareTitle)
-                        if (!ok) Toast.makeText(context, saveFailedText, Toast.LENGTH_SHORT).show()
-                        busy = false
-                    }
-                },
+                onClick = { runExport(true, PosterOutput.PICTURE) },
             ) {
                 Icon(MoralistIcons.Outlined.Share, contentDescription = stringResource(Res.string.poster_share))
             }
@@ -415,34 +425,49 @@ private fun PosterScreen(
         ) {
             val ratio = state.format.ratioW.toFloat() / state.format.ratioH
             val previewWidth = min(maxWidth.value, maxHeight.value * ratio).dp
-            Canvas(
-                modifier =
-                    Modifier
-                        .size(previewWidth, previewWidth / ratio)
-                        .clip(MaterialTheme.shapes.medium)
-                        .pointerInput(tab, selectedCard) {
-                            if (tab == PosterTab.CARDS) {
-                                detectTransformGestures { _, pan, zoom, rotation ->
-                                    val card = state.songs.getOrNull(selectedCard)?.let { state.cards[it.id] }
-                                    if (card != null) {
-                                        card.x = (card.x + pan.x / size.width).coerceIn(-0.2f, 1.2f)
-                                        card.y = (card.y + pan.y / size.height).coerceIn(-0.2f, 1.2f)
-                                        card.size = (card.size * zoom).coerceIn(0.12f, 1.1f)
-                                        card.rotation = (card.rotation + rotation).coerceIn(-90f, 90f)
+            val watermarkOn = state.watermarkOn
+            val cardMarks = state.songs.indices.map { state.cardFor(it).watermark }
+            key(watermarkOn, cardMarks) {
+                Canvas(
+                    modifier =
+                        Modifier
+                            .size(previewWidth, previewWidth / ratio)
+                            .clip(MaterialTheme.shapes.medium)
+                            .pointerInput(tab, selectedCard) {
+                                if (tab == PosterTab.CARDS) {
+                                    detectTransformGestures { _, pan, zoom, rotation ->
+                                        val card = state.songs.getOrNull(selectedCard)?.let { state.cards[it.id] }
+                                        if (card != null) {
+                                            card.x = (card.x + pan.x / size.width).coerceIn(-0.2f, 1.2f)
+                                            card.y = (card.y + pan.y / size.height).coerceIn(-0.2f, 1.2f)
+                                            card.size = (card.size * zoom).coerceIn(0.12f, 1.1f)
+                                            card.rotation = (card.rotation + rotation).coerceIn(-90f, 90f)
+                                        }
                                     }
                                 }
-                            }
-                        },
-            ) {
-                val scale = size.width / POSTER_WIDTH
-                drawIntoCanvas { canvas ->
-                    val native = canvas.nativeCanvas
-                    native.save()
-                    native.scale(scale, scale)
-                    PosterRenderer.draw(native, POSTER_WIDTH, state.posterHeight, state, -1f, if (tab == PosterTab.CARDS) selectedCard else -1)
-                    native.restore()
+                            },
+                ) {
+                    val scale = size.width / POSTER_WIDTH
+                    drawIntoCanvas { canvas ->
+                        val native = canvas.nativeCanvas
+                        native.save()
+                        native.scale(scale, scale)
+                        PosterRenderer.draw(native, POSTER_WIDTH, state.posterHeight, state, -1f, if (tab == PosterTab.CARDS) selectedCard else -1)
+                        native.restore()
+                    }
                 }
             }
+        }
+
+        Row(
+            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            FilterChip(
+                selected = state.watermarkOn,
+                onClick = { state.watermarkOn = !state.watermarkOn },
+                label = { Text(stringResource(Res.string.poster_watermark)) },
+            )
         }
 
         Row(
@@ -473,7 +498,7 @@ private fun PosterScreen(
             modifier =
                 Modifier
                     .fillMaxWidth()
-                    .heightIn(max = 260.dp)
+                    .heightIn(max = 300.dp)
                     .verticalScroll(rememberScrollState())
                     .padding(horizontal = 16.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -490,7 +515,6 @@ private fun PosterScreen(
                         aiProgress = aiProgress,
                         onPick = { photoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
                         onCutout = ::runCutout,
-                        onEnhance = ::runEnhance,
                     )
                 PosterTab.CARDS -> CardsPanel(state, selectedCard) { selectedCard = it }
                 PosterTab.STYLE -> StylePanel(state)
@@ -501,6 +525,8 @@ private fun PosterScreen(
                         onOutput = { output = it },
                         seconds = seconds,
                         onSeconds = { seconds = it },
+                        hd = hdExport,
+                        onHd = { hdExport = it },
                         progress = exportProgress,
                         busy = busy || state.songs.isEmpty(),
                         onSave = {
@@ -515,461 +541,4 @@ private fun PosterScreen(
             }
         }
     }
-}
-
-@Composable
-private fun SongsPanel(
-    state: PosterState,
-    onAddMore: () -> Unit,
-) {
-    if (state.songs.isEmpty()) {
-        Text(stringResource(Res.string.poster_songs_empty), color = MaterialTheme.colorScheme.onSurfaceVariant)
-    }
-    state.songs.toList().forEach { song ->
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text(song.title, style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text(
-                    song.artist,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
-            IconButton(
-                onClick = {
-                    state.songs.removeAll { it.id == song.id }
-                    PosterDraft.songs.removeAll { it.id == song.id }
-                },
-            ) {
-                Icon(MoralistIcons.Outlined.Delete, contentDescription = stringResource(Res.string.poster_song_remove))
-            }
-        }
-    }
-    if (state.songs.size < POSTER_MAX_SONGS) {
-        OutlinedButton(onClick = onAddMore) { Text(stringResource(Res.string.poster_songs_add)) }
-    } else {
-        Text(stringResource(Res.string.poster_limit), color = MaterialTheme.colorScheme.onSurfaceVariant)
-    }
-}
-
-@Composable
-private fun PhotoPanel(
-    state: PosterState,
-    aiProgress: Int,
-    onPick: () -> Unit,
-    onCutout: () -> Unit,
-    onEnhance: () -> Unit,
-) {
-    val hasPhoto = state.photo != null
-    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        Button(onClick = onPick) {
-            Text(stringResource(if (hasPhoto) Res.string.poster_photo_replace else Res.string.poster_photo_choose))
-        }
-        if (hasPhoto) {
-            OutlinedButton(
-                onClick = {
-                    state.photo = null
-                    state.photoUri = null
-                    state.cutout = null
-                    state.cutoutOn = false
-                },
-            ) { Text(stringResource(Res.string.poster_photo_remove)) }
-        }
-    }
-    if (!hasPhoto) return
-    if (aiProgress >= 0) {
-        Text(stringResource(Res.string.poster_working, aiProgress), style = MaterialTheme.typography.labelMedium)
-        LinearProgressIndicator(progress = { aiProgress / 100f }, modifier = Modifier.fillMaxWidth())
-    }
-    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        OutlinedButton(enabled = aiProgress < 0, onClick = onCutout) {
-            Text(stringResource(if (state.cutoutOn) Res.string.poster_photo_cutout_remove else Res.string.poster_photo_cutout))
-        }
-        OutlinedButton(enabled = aiProgress < 0, onClick = onEnhance) { Text(stringResource(Res.string.poster_enhance)) }
-    }
-    Row(
-        modifier = Modifier.horizontalScroll(rememberScrollState()),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        FilterChip(
-            selected = state.photoFill,
-            onClick = { state.photoFill = true },
-            label = { Text(stringResource(Res.string.poster_photo_fill)) },
-        )
-        FilterChip(
-            selected = !state.photoFill,
-            onClick = { state.photoFill = false },
-            label = { Text(stringResource(Res.string.poster_photo_fit)) },
-        )
-        FilterChip(
-            selected = state.photoMirror,
-            onClick = { state.photoMirror = !state.photoMirror },
-            label = { Text(stringResource(Res.string.poster_photo_mirror)) },
-        )
-    }
-    LabeledSlider(stringResource(Res.string.poster_photo_size), state.photoZoom, 0.5f..3f) { state.photoZoom = it }
-    LabeledSlider(stringResource(Res.string.poster_photo_shift_x), state.photoShiftX, -0.5f..0.5f) { state.photoShiftX = it }
-    LabeledSlider(stringResource(Res.string.poster_photo_shift_y), state.photoShiftY, -0.5f..0.5f) { state.photoShiftY = it }
-    LabeledSlider(stringResource(Res.string.poster_photo_dim), state.photoDim, 0f..0.8f) { state.photoDim = it }
-}
-
-@Composable
-private fun StylePanel(state: PosterState) {
-    SectionLabel(stringResource(Res.string.poster_format))
-    ChoiceRow(PosterFormat.entries, state.format, { state.format = it }) {
-        when (it) {
-            PosterFormat.SQUARE -> stringResource(Res.string.poster_fmt_square)
-            PosterFormat.PORTRAIT -> stringResource(Res.string.poster_fmt_portrait)
-            PosterFormat.STORY -> stringResource(Res.string.poster_fmt_story)
-            PosterFormat.WIDE -> stringResource(Res.string.poster_fmt_wide)
-        }
-    }
-    Row(modifier = Modifier.horizontalScroll(rememberScrollState())) {
-        FilterChip(
-            selected = state.watermarkOn,
-            onClick = { state.watermarkOn = !state.watermarkOn },
-            label = { Text(stringResource(Res.string.poster_watermark)) },
-        )
-    }
-    if (state.watermarkOn) {
-        LabeledSlider(stringResource(Res.string.poster_watermark_size), state.watermarkSize, 0.03f..0.1f) { state.watermarkSize = it }
-        LabeledSlider(stringResource(Res.string.poster_watermark_y), state.watermarkY, 0.05f..0.97f) { state.watermarkY = it }
-    }
-    SectionLabel(stringResource(Res.string.poster_background))
-    ChoiceRow(PosterBackground.entries, state.background, { state.background = it }) {
-        when (it) {
-            PosterBackground.BLURRED -> stringResource(Res.string.poster_bg_blurred)
-            PosterBackground.GRADIENT -> stringResource(Res.string.poster_bg_gradient)
-            PosterBackground.PLAIN -> stringResource(Res.string.poster_bg_plain)
-            PosterBackground.ORIGINAL -> stringResource(Res.string.poster_bg_original)
-        }
-    }
-    SectionLabel(stringResource(Res.string.poster_glass))
-    ChoiceRow(PosterGlass.entries, state.glass, { state.glass = it }) {
-        when (it) {
-            PosterGlass.CLEAR -> stringResource(Res.string.poster_glass_clear)
-            PosterGlass.MILK -> stringResource(Res.string.poster_glass_milk)
-            PosterGlass.SMOKED -> stringResource(Res.string.poster_glass_smoked)
-            PosterGlass.DARK -> stringResource(Res.string.poster_glass_dark)
-        }
-    }
-    SectionLabel(stringResource(Res.string.poster_grade))
-    ChoiceRow(PosterGrade.entries, state.grade, { state.grade = it }) {
-        when (it) {
-            PosterGrade.ORIGINAL -> stringResource(Res.string.poster_grade_original)
-            PosterGrade.WARM -> stringResource(Res.string.poster_grade_warm)
-            PosterGrade.COOL -> stringResource(Res.string.poster_grade_cool)
-            PosterGrade.FILM -> stringResource(Res.string.poster_grade_film)
-        }
-    }
-    LabeledSlider(stringResource(Res.string.poster_card_corner), state.cardCorner, 0f..1f) { state.cardCorner = it }
-    LabeledSlider(stringResource(Res.string.poster_card_opacity), state.cardOpacity, 0.2f..1f) { state.cardOpacity = it }
-    LabeledSlider(stringResource(Res.string.poster_card_shadow), state.cardShadow, 0f..1f) { state.cardShadow = it }
-    LabeledSlider(stringResource(Res.string.poster_vignette), state.vignette, 0f..1f) { state.vignette = it }
-    LabeledSlider(stringResource(Res.string.poster_glow), state.glow, 0f..1f) { state.glow = it }
-}
-
-@Composable
-private fun TextPanel(state: PosterState) {
-    var selected by remember { mutableIntStateOf(0) }
-    val limitText = stringResource(Res.string.poster_text_limit)
-    val context = LocalContext.current
-    val placeholder = stringResource(Res.string.poster_text_placeholder)
-    Button(
-        onClick = {
-            if (state.texts.size >= POSTER_MAX_TEXTS) {
-                Toast.makeText(context, limitText, Toast.LENGTH_SHORT).show()
-            } else {
-                state.texts.add(PosterText(text = placeholder, y = 0.12f + state.texts.size * 0.08f))
-                selected = state.texts.lastIndex
-            }
-        },
-    ) { Text(stringResource(Res.string.poster_text_add)) }
-    if (state.texts.isEmpty()) return
-    val index = selected.coerceIn(0, state.texts.lastIndex)
-    val item = state.texts[index]
-    Row(
-        modifier = Modifier.horizontalScroll(rememberScrollState()),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        state.texts.forEachIndexed { i, entry ->
-            FilterChip(
-                selected = i == index,
-                onClick = { selected = i },
-                label = { Text(entry.text.ifBlank { "…" }.take(14)) },
-            )
-        }
-    }
-    OutlinedTextField(
-        value = item.text,
-        onValueChange = { item.text = it },
-        modifier = Modifier.fillMaxWidth(),
-    )
-    ChoiceRow(PosterTextStyle.entries, item.style, { item.style = it }) {
-        when (it) {
-            PosterTextStyle.BOLD -> stringResource(Res.string.poster_text_bold)
-            PosterTextStyle.CLEAN -> stringResource(Res.string.poster_text_clean)
-            PosterTextStyle.SERIF -> stringResource(Res.string.poster_text_serif)
-            PosterTextStyle.OUTLINE -> stringResource(Res.string.poster_text_outline)
-        }
-    }
-    Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
-        textPalette.forEach { argb ->
-            Box(
-                modifier =
-                    Modifier
-                        .size(32.dp)
-                        .clip(CircleShape)
-                        .background(Color(argb))
-                        .clickable { item.color = argb },
-            )
-        }
-    }
-    LabeledSlider(stringResource(Res.string.poster_text_size), item.size, 0.03f..0.18f) { item.size = it }
-    LabeledSlider(stringResource(Res.string.poster_text_x), item.x, 0f..1f) { item.x = it }
-    LabeledSlider(stringResource(Res.string.poster_text_y), item.y, 0f..1f) { item.y = it }
-    OutlinedButton(
-        onClick = {
-            state.texts.removeAt(index)
-            selected = 0
-        },
-    ) { Text(stringResource(Res.string.poster_text_delete)) }
-}
-
-@Composable
-private fun SectionLabel(text: String) {
-    Text(text, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
-}
-
-@Composable
-private fun <T> ChoiceRow(
-    items: List<T>,
-    selected: T,
-    onSelect: (T) -> Unit,
-    label: @Composable (T) -> String,
-) {
-    Row(
-        modifier = Modifier.horizontalScroll(rememberScrollState()),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        items.forEach { item ->
-            FilterChip(
-                selected = item == selected,
-                onClick = { onSelect(item) },
-                label = { Text(label(item)) },
-            )
-        }
-    }
-}
-
-@Composable
-private fun LabeledSlider(
-    label: String,
-    value: Float,
-    range: ClosedFloatingPointRange<Float>,
-    onChange: (Float) -> Unit,
-) {
-    Column {
-        Text(label, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        Slider(value = value.coerceIn(range.start, range.endInclusive), onValueChange = onChange, valueRange = range)
-    }
-}
-
-@Composable
-private fun ExportPanel(
-    output: PosterOutput,
-    onOutput: (PosterOutput) -> Unit,
-    seconds: Int,
-    onSeconds: (Int) -> Unit,
-    progress: Int,
-    busy: Boolean,
-    onSave: () -> Unit,
-    onShare: () -> Unit,
-) {
-    ChoiceRow(PosterOutput.entries, output, onOutput) {
-        when (it) {
-            PosterOutput.PICTURE -> stringResource(Res.string.poster_out_picture)
-            PosterOutput.MOTION -> stringResource(Res.string.poster_out_motion)
-            PosterOutput.VIDEO -> stringResource(Res.string.poster_out_video)
-        }
-    }
-    if (output == PosterOutput.VIDEO) {
-        SectionLabel(stringResource(Res.string.poster_length))
-        ChoiceRow(listOf(4, 6, 10), seconds, onSeconds) { stringResource(Res.string.poster_seconds, it) }
-    }
-    if (progress >= 0) {
-        Text(stringResource(Res.string.poster_making, progress), style = MaterialTheme.typography.labelMedium)
-        LinearProgressIndicator(progress = { progress / 100f }, modifier = Modifier.fillMaxWidth())
-    }
-    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        Button(enabled = !busy, onClick = onSave) { Text(stringResource(Res.string.poster_save)) }
-        if (output != PosterOutput.MOTION) {
-            OutlinedButton(enabled = !busy, onClick = onShare) { Text(stringResource(Res.string.poster_share)) }
-        }
-    }
-}
-
-@Composable
-private fun CardsPanel(
-    state: PosterState,
-    selected: Int,
-    onSelect: (Int) -> Unit,
-) {
-    if (state.songs.isEmpty()) {
-        Text(stringResource(Res.string.poster_songs_empty), color = MaterialTheme.colorScheme.onSurfaceVariant)
-        return
-    }
-    val index = selected.coerceIn(0, state.songs.lastIndex)
-    val card = state.cardFor(index)
-    Row(
-        modifier = Modifier.horizontalScroll(rememberScrollState()),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        state.songs.forEachIndexed { i, song ->
-            FilterChip(
-                selected = i == index,
-                onClick = { onSelect(i) },
-                label = { Text("${i + 1}. ${song.title}".take(18)) },
-            )
-        }
-    }
-    Text(
-        stringResource(Res.string.poster_card_hint),
-        style = MaterialTheme.typography.bodySmall,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-    )
-    LabeledSlider(stringResource(Res.string.poster_card_x), card.x, -0.2f..1.2f) { card.x = it }
-    LabeledSlider(stringResource(Res.string.poster_card_y), card.y, -0.2f..1.2f) { card.y = it }
-    LabeledSlider(stringResource(Res.string.poster_card_scale), card.size, 0.12f..1.1f) { card.size = it }
-    LabeledSlider(stringResource(Res.string.poster_card_tilt), card.rotation, -90f..90f) { card.rotation = it }
-    Row(
-        modifier = Modifier.horizontalScroll(rememberScrollState()),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        FilterChip(
-            selected = card.watermark,
-            onClick = { card.watermark = !card.watermark },
-            label = { Text(stringResource(Res.string.poster_card_watermark)) },
-        )
-        FilterChip(
-            selected = card.controls,
-            onClick = { card.controls = !card.controls },
-            label = { Text(stringResource(Res.string.poster_card_controls)) },
-        )
-        if (card.controls) {
-            FilterChip(
-                selected = card.playing,
-                onClick = { card.playing = true },
-                label = { Text(stringResource(Res.string.poster_card_icon_pause)) },
-            )
-            FilterChip(
-                selected = !card.playing,
-                onClick = { card.playing = false },
-                label = { Text(stringResource(Res.string.poster_card_icon_play)) },
-            )
-        }
-    }
-    if (card.controls) {
-        LabeledSlider(stringResource(Res.string.poster_card_progress), card.progress, 0f..1f) { card.progress = it }
-    }
-    OutlinedButton(onClick = { card.copyFrom(state.defaultCard(index)) }) {
-        Text(stringResource(Res.string.poster_card_reset))
-    }
-}
-
-private fun loadAppLogo(context: android.content.Context): android.graphics.Bitmap? =
-    runCatching {
-        val drawable = context.packageManager.getApplicationIcon(context.packageName)
-        val size = 192
-        val bitmap = android.graphics.Bitmap.createBitmap(size, size, android.graphics.Bitmap.Config.ARGB_8888)
-        drawable.setBounds(0, 0, size, size)
-        drawable.draw(android.graphics.Canvas(bitmap))
-        bitmap
-    }.getOrNull()
-
-private fun loadAppName(context: android.content.Context): String =
-    runCatching { context.applicationInfo.loadLabel(context.packageManager).toString() }.getOrDefault("")
-
-@Composable
-private fun SongPickerDialog(
-    state: PosterState,
-    onDismiss: () -> Unit,
-) {
-    val database: MusicDatabase = koinInject()
-    val library by remember { database.dao().songsByRowIdAsc() }.collectAsState(initial = emptyList())
-    var query by remember { mutableStateOf("") }
-    val filtered =
-        remember(library, query) {
-            library.asReversed().filter { item ->
-                query.isBlank() ||
-                    item.song.title.contains(query, ignoreCase = true) ||
-                    item.artists.any { it.name.contains(query, ignoreCase = true) }
-            }.take(200)
-        }
-    val limitText = stringResource(Res.string.poster_limit)
-    val context = LocalContext.current
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        confirmButton = { TextButton(onClick = onDismiss) { Text(stringResource(Res.string.poster_done)) } },
-        title = { Text(stringResource(Res.string.poster_songs_add)) },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedTextField(
-                    value = query,
-                    onValueChange = { query = it },
-                    modifier = Modifier.fillMaxWidth(),
-                    singleLine = true,
-                    placeholder = { Text(stringResource(Res.string.poster_search)) },
-                )
-                if (filtered.isEmpty()) {
-                    Text(stringResource(Res.string.poster_songs_none), color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-                LazyColumn(modifier = Modifier.heightIn(max = 360.dp)) {
-                    items(filtered, key = { it.song.id }) { item ->
-                        val id = item.song.id
-                        val checked = state.songs.any { it.id == id }
-                        Row(
-                            modifier =
-                                Modifier
-                                    .fillMaxWidth()
-                                    .clickable {
-                                        if (checked) {
-                                            state.songs.removeAll { it.id == id }
-                                            PosterDraft.songs.removeAll { it.id == id }
-                                        } else if (state.songs.size >= POSTER_MAX_SONGS) {
-                                            Toast.makeText(context, limitText, Toast.LENGTH_SHORT).show()
-                                        } else {
-                                            val song =
-                                                PosterSong(
-                                                    id = id,
-                                                    title = item.song.title,
-                                                    artist = item.artists.joinToString { it.name },
-                                                    thumbnail = item.song.thumbnailUrl,
-                                                    durationSec = item.song.duration.coerceAtLeast(0),
-                                                )
-                                            state.songs.add(song)
-                                            PosterDraft.add(song)
-                                        }
-                                    }.padding(vertical = 6.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(item.song.title, style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                Text(
-                                    item.artists.joinToString { it.name },
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                            }
-                            Checkbox(checked = checked, onCheckedChange = null)
-                        }
-                    }
-                }
-            }
-        },
-    )
 }
