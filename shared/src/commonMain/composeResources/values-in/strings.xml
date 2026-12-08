@@ -3180,7 +3180,7 @@
     <string name="poster_card_x">Kiri-kanan</string>
     <string name="poster_card_y">Atas-bawah</string>
     <string name="poster_card_scale">Ukuran</string>
-    <string name="poster_card_tilt">Kemiringan</string>
+    <string name="poster_card_tilt">Putar kartu</string>
     <string name="poster_card_watermark">Watermark kartu</string>
     <string name="poster_card_controls">Tombol putar</string>
     <string name="poster_card_icon_pause">Ikon jeda</string>
@@ -3194,4 +3194,11 @@
     <string name="poster_done">Selesai</string>
     <string name="poster_search">Cari lagu di perpustakaan</string>
     <string name="poster_songs_none">Lagu tidak ditemukan</string>
+    <string name="poster_glass_liquid">Liquid glass</string>
+    <string name="poster_card_tilt_x">Miring atas-bawah</string>
+    <string name="poster_card_tilt_y">Miring kiri-kanan</string>
+    <string name="poster_card_volume">Volume</string>
+    <string name="poster_searching">Mencari…</string>
+    <string name="poster_hd">Kualitas HD saat ekspor</string>
+    <string name="poster_hd_hint">Saat ekspor, foto ditingkatkan dengan AI dan hasil dibuat lebih besar. Prosesnya lebih lama.</string>
 </resources>
