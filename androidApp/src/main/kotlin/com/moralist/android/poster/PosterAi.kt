@@ -299,4 +299,25 @@ object PosterAi {
                 result
             }.getOrNull()
         }
+
+    suspend fun combine(
+        color: Bitmap,
+        matteSource: Bitmap,
+    ): Bitmap =
+        withContext(Dispatchers.Default) {
+            val width = color.width
+            val height = color.height
+            val matte = Bitmap.createScaledBitmap(matteSource, width, height, true)
+            val colors = IntArray(width * height)
+            color.getPixels(colors, 0, width, 0, 0, width, height)
+            val alphas = IntArray(width * height)
+            matte.getPixels(alphas, 0, width, 0, 0, width, height)
+            if (matte !== matteSource) matte.recycle()
+            for (i in colors.indices) {
+                colors[i] = (alphas[i] and 0xFF000000.toInt()) or (colors[i] and 0xFFFFFF)
+            }
+            val result = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+            result.setPixels(colors, 0, width, 0, 0, width, height)
+            result
+        }
 }
