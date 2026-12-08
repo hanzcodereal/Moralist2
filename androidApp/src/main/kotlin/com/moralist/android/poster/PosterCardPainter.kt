@@ -3,13 +3,18 @@ package com.moralist.android.poster
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.ColorMatrix
+import android.graphics.ColorMatrixColorFilter
 import android.graphics.DashPathEffect
 import android.graphics.LinearGradient
+import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.Path
+import android.graphics.PorterDuff
+import android.graphics.PorterDuffColorFilter
+import android.graphics.Rect
 import android.graphics.RectF
 import android.graphics.Shader
-import android.graphics.Typeface
 import android.text.TextPaint
 import android.text.TextUtils
 import kotlin.math.max
@@ -40,6 +45,23 @@ object PosterCardPainter {
         return "${safe / 60}:${(safe % 60).toString().padStart(2, '0')}"
     }
 
+    fun drawLogo(
+        canvas: Canvas,
+        logo: Bitmap,
+        x: Float,
+        centerY: Float,
+        height: Float,
+        color: Int,
+        alpha: Int,
+    ): Float {
+        val width = height * logo.width / logo.height
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+        paint.colorFilter = PorterDuffColorFilter(color, PorterDuff.Mode.SRC_IN)
+        paint.alpha = alpha
+        canvas.drawBitmap(logo, null, RectF(x, centerY - height / 2f, x + width, centerY + height / 2f), paint)
+        return width
+    }
+
     fun draw(
         canvas: Canvas,
         cw: Float,
@@ -49,20 +71,25 @@ object PosterCardPainter {
         state: PosterState,
         fade: Float,
         highlight: Boolean,
+        backdrop: Bitmap?,
+        toPoster: Matrix,
+        posterW: Float,
+        posterH: Float,
     ) {
         val ch = height(cw, card.controls)
         val rect = RectF(-cw / 2f, -ch / 2f, cw / 2f, ch / 2f)
-        val radius = cw * (0.04f + 0.1f * state.cardCorner.coerceIn(0f, 1f))
+        val radius = cw * (0.06f + 0.1f * state.cardCorner.coerceIn(0f, 1f))
         val alpha = (state.cardOpacity.coerceIn(0f, 1f) * fade * 255f).toInt().coerceIn(0, 255)
         val tint = if (cover != null) state.dominant(cover) else Color.GRAY
         val light = state.glass == PosterGlass.MILK
+        val liquid = state.glass == PosterGlass.LIQUID && backdrop != null
         val textColor = if (light) Color.rgb(24, 24, 24) else Color.WHITE
 
         if (state.cardShadow > 0f) {
             val shadow = Paint(Paint.ANTI_ALIAS_FLAG)
             for (i in 1..4) {
                 val grow = i * cw * 0.012f
-                shadow.color = Color.argb((state.cardShadow * 26f * alpha / 255f).toInt(), 0, 0, 0)
+                shadow.color = Color.argb((state.cardShadow * 22f * alpha / 255f).toInt(), 0, 0, 0)
                 canvas.drawRoundRect(
                     RectF(rect.left - grow, rect.top - grow + cw * 0.02f, rect.right + grow, rect.bottom + grow + cw * 0.03f),
                     radius + grow,
@@ -72,59 +99,62 @@ object PosterCardPainter {
             }
         }
 
-        val base: Int
-        val baseAlpha: Int
-        val amount: Float
-        when (state.glass) {
-            PosterGlass.CLEAR -> {
-                base = Color.WHITE
-                baseAlpha = 95
-                amount = 0.45f
+        if (liquid) {
+            drawLiquid(canvas, rect, radius, cw, alpha, tint, backdrop!!, toPoster, posterW, posterH)
+        } else {
+            val base: Int
+            val baseAlpha: Int
+            val amount: Float
+            when (state.glass) {
+                PosterGlass.MILK -> {
+                    base = Color.WHITE
+                    baseAlpha = 205
+                    amount = 0.15f
+                }
+                PosterGlass.SMOKED -> {
+                    base = Color.BLACK
+                    baseAlpha = 135
+                    amount = 0.3f
+                }
+                PosterGlass.DARK -> {
+                    base = Color.rgb(14, 14, 14)
+                    baseAlpha = 225
+                    amount = 0.2f
+                }
+                else -> {
+                    base = Color.WHITE
+                    baseAlpha = 95
+                    amount = 0.45f
+                }
             }
-            PosterGlass.MILK -> {
-                base = Color.WHITE
-                baseAlpha = 205
-                amount = 0.15f
-            }
-            PosterGlass.SMOKED -> {
-                base = Color.BLACK
-                baseAlpha = 135
-                amount = 0.3f
-            }
-            PosterGlass.DARK -> {
-                base = Color.rgb(14, 14, 14)
-                baseAlpha = 225
-                amount = 0.2f
-            }
+            val body = Paint(Paint.ANTI_ALIAS_FLAG)
+            body.color = mix(base, tint, amount)
+            body.alpha = baseAlpha * alpha / 255
+            canvas.drawRoundRect(rect, radius, radius, body)
+            val frost = Paint(Paint.ANTI_ALIAS_FLAG)
+            frost.shader =
+                LinearGradient(
+                    0f,
+                    rect.top,
+                    0f,
+                    rect.bottom,
+                    Color.argb(55 * alpha / 255, 255, 255, 255),
+                    Color.argb(0, 255, 255, 255),
+                    Shader.TileMode.CLAMP,
+                )
+            canvas.drawRoundRect(rect, radius, radius, frost)
+            val border = Paint(Paint.ANTI_ALIAS_FLAG)
+            border.style = Paint.Style.STROKE
+            border.strokeWidth = max(2f, cw * 0.006f)
+            border.color = Color.argb(90 * alpha / 255, 255, 255, 255)
+            canvas.drawRoundRect(rect, radius, radius, border)
         }
-        val body = Paint(Paint.ANTI_ALIAS_FLAG)
-        body.color = mix(base, tint, amount)
-        body.alpha = baseAlpha * alpha / 255
-        canvas.drawRoundRect(rect, radius, radius, body)
-
-        val frost = Paint(Paint.ANTI_ALIAS_FLAG)
-        frost.shader =
-            LinearGradient(
-                0f,
-                rect.top,
-                0f,
-                rect.bottom,
-                Color.argb(55 * alpha / 255, 255, 255, 255),
-                Color.argb(0, 255, 255, 255),
-                Shader.TileMode.CLAMP,
-            )
-        canvas.drawRoundRect(rect, radius, radius, frost)
-
-        val border = Paint(Paint.ANTI_ALIAS_FLAG)
-        border.style = Paint.Style.STROKE
-        border.strokeWidth = max(2f, cw * 0.006f)
-        border.color = Color.argb(90 * alpha / 255, 255, 255, 255)
-        canvas.drawRoundRect(rect, radius, radius, border)
 
         val pad = cw * 0.06f
         val left = rect.left + pad
         val right = rect.right - pad
         val top = rect.top
+        val shadowColor = Color.argb(if (light) 0 else 80 * alpha / 255, 0, 0, 0)
 
         val ink = Paint(Paint.ANTI_ALIAS_FLAG)
         ink.color = textColor
@@ -132,34 +162,26 @@ object PosterCardPainter {
 
         val headerY = top + cw * 0.1f
         val logo = state.logo
-        var nameX = left
         if (card.watermark && state.watermarkOn) {
-            val logoSize = cw * 0.075f
+            var nameX = left
             if (logo != null) {
-                val logoRect = RectF(left, headerY - logoSize / 2f, left + logoSize, headerY + logoSize / 2f)
-                val logoPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
-                logoPaint.alpha = alpha
-                canvas.save()
-                val clip = Path()
-                clip.addRoundRect(logoRect, logoSize * 0.28f, logoSize * 0.28f, Path.Direction.CW)
-                canvas.clipPath(clip)
-                canvas.drawBitmap(logo, null, logoRect, logoPaint)
-                canvas.restore()
-                nameX = left + logoSize + cw * 0.02f
+                nameX += drawLogo(canvas, logo, left, headerY, cw * 0.05f, textColor, (alpha * 0.9f).toInt()) + cw * 0.02f
             }
-            val namePaint = TextPaint(Paint.ANTI_ALIAS_FLAG)
-            namePaint.color = textColor
-            namePaint.alpha = (alpha * 0.85f).toInt()
-            namePaint.textSize = cw * 0.05f
-            namePaint.typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
-            canvas.drawText(state.appName, nameX, headerY + cw * 0.018f, namePaint)
+            if (state.appName.isNotBlank()) {
+                val namePaint = TextPaint(Paint.ANTI_ALIAS_FLAG)
+                namePaint.color = textColor
+                namePaint.alpha = (alpha * 0.9f).toInt()
+                namePaint.textSize = cw * 0.05f
+                namePaint.typeface = state.fontSemi
+                canvas.drawText(state.appName, nameX, headerY + cw * 0.018f, namePaint)
+            }
         }
         for (i in 0..2) {
             canvas.drawCircle(right - i * cw * 0.03f, headerY, cw * 0.009f, ink)
         }
 
         val coverRect = RectF(left, top + cw * 0.16f, right, top + cw * 0.16f + (right - left))
-        val coverRadius = max(4f, radius * 0.7f)
+        val coverRadius = max(4f, radius * 0.62f)
         val coverPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
         coverPaint.alpha = alpha
         canvas.save()
@@ -178,12 +200,15 @@ object PosterCardPainter {
         val titlePaint = TextPaint(Paint.ANTI_ALIAS_FLAG)
         titlePaint.color = textColor
         titlePaint.alpha = alpha
-        titlePaint.typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
-        titlePaint.textSize = cw * 0.075f
+        titlePaint.typeface = state.fontSemi
+        titlePaint.textSize = cw * 0.072f
+        titlePaint.setShadowLayer(cw * 0.012f, 0f, cw * 0.004f, shadowColor)
         val artistPaint = TextPaint(Paint.ANTI_ALIAS_FLAG)
         artistPaint.color = textColor
         artistPaint.alpha = (alpha * 0.72f).toInt()
-        artistPaint.textSize = cw * 0.057f
+        artistPaint.typeface = state.fontRegular
+        artistPaint.textSize = cw * 0.056f
+        artistPaint.setShadowLayer(cw * 0.012f, 0f, cw * 0.004f, shadowColor)
         val available = right - left - cw * 0.12f
         val titleY = coverRect.bottom + cw * 0.115f
         canvas.drawText(TextUtils.ellipsize(song.title, titlePaint, available, TextUtils.TruncateAt.END).toString(), left, titleY, titlePaint)
@@ -208,6 +233,7 @@ object PosterCardPainter {
                 val timePaint = TextPaint(Paint.ANTI_ALIAS_FLAG)
                 timePaint.color = textColor
                 timePaint.alpha = (alpha * 0.6f).toInt()
+                timePaint.typeface = state.fontRegular
                 timePaint.textSize = cw * 0.04f
                 canvas.drawText(formatTime((song.durationSec * progress).toInt()), left, top + cw * 1.4f, timePaint)
                 timePaint.textAlign = Paint.Align.RIGHT
@@ -221,14 +247,17 @@ object PosterCardPainter {
             if (card.playing) drawPause(canvas, mid, buttonsY, s * 1.15f, ink) else drawPlay(canvas, mid, buttonsY, s * 1.15f, ink)
             drawForward(canvas, mid + cw * 0.22f, buttonsY, s, ink)
 
-            val volumeY = top + cw * 1.58f
-            line.strokeWidth = cw * 0.01f
+            val volumeY = top + cw * 1.585f
+            val trackLeft = left + cw * 0.075f
+            val trackRight = right - cw * 0.085f
+            val volume = card.volume.coerceIn(0f, 1f)
+            line.strokeWidth = cw * 0.009f
             line.alpha = (alpha * 0.35f).toInt()
-            canvas.drawLine(left + cw * 0.08f, volumeY, right - cw * 0.08f, volumeY, line)
-            line.alpha = alpha
-            canvas.drawLine(left + cw * 0.08f, volumeY, left + (right - left) * 0.65f, volumeY, line)
-            drawSpeaker(canvas, left + cw * 0.025f, volumeY, cw * 0.02f, ink)
-            drawSpeaker(canvas, right - cw * 0.05f, volumeY, cw * 0.028f, ink)
+            canvas.drawLine(trackLeft, volumeY, trackRight, volumeY, line)
+            line.alpha = (alpha * 0.9f).toInt()
+            canvas.drawLine(trackLeft, volumeY, trackLeft + (trackRight - trackLeft) * volume, volumeY, line)
+            drawSpeaker(canvas, left + cw * 0.022f, volumeY, cw * 0.017f, ink, false)
+            drawSpeaker(canvas, right - cw * 0.05f, volumeY, cw * 0.017f, ink, true)
         }
 
         if (highlight) {
@@ -242,6 +271,90 @@ object PosterCardPainter {
         }
     }
 
+    private fun drawLiquid(
+        canvas: Canvas,
+        rect: RectF,
+        radius: Float,
+        cw: Float,
+        alpha: Int,
+        tint: Int,
+        backdrop: Bitmap,
+        toPoster: Matrix,
+        posterW: Float,
+        posterH: Float,
+    ) {
+        val inverse = Matrix()
+        if (toPoster.invert(inverse)) {
+            val localPath = Path()
+            localPath.addRoundRect(rect, radius, radius, Path.Direction.CW)
+            val outline = Path(localPath)
+            outline.transform(toPoster)
+            val center = floatArrayOf(0f, 0f)
+            toPoster.mapPoints(center)
+            canvas.save()
+            canvas.concat(inverse)
+            canvas.clipPath(outline)
+            canvas.scale(1.07f, 1.07f, center[0], center[1])
+            val backdropPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+            val vibrance = ColorMatrix()
+            vibrance.setSaturation(1.45f)
+            backdropPaint.colorFilter = ColorMatrixColorFilter(vibrance)
+            backdropPaint.alpha = alpha
+            canvas.drawBitmap(backdrop, null, RectF(0f, 0f, posterW, posterH), backdropPaint)
+            canvas.restore()
+        }
+
+        val body = Paint(Paint.ANTI_ALIAS_FLAG)
+        body.color = mix(Color.WHITE, tint, 0.3f)
+        body.alpha = 30 * alpha / 255
+        canvas.drawRoundRect(rect, radius, radius, body)
+
+        val light = Paint(Paint.ANTI_ALIAS_FLAG)
+        light.shader =
+            LinearGradient(
+                rect.left,
+                rect.top,
+                rect.right,
+                rect.bottom,
+                intArrayOf(
+                    Color.argb(95 * alpha / 255, 255, 255, 255),
+                    Color.argb(0, 255, 255, 255),
+                    Color.argb(0, 255, 255, 255),
+                    Color.argb(50 * alpha / 255, 255, 255, 255),
+                ),
+                floatArrayOf(0f, 0.42f, 0.74f, 1f),
+                Shader.TileMode.CLAMP,
+            )
+        canvas.drawRoundRect(rect, radius, radius, light)
+
+        val rim = Paint(Paint.ANTI_ALIAS_FLAG)
+        rim.style = Paint.Style.STROKE
+        rim.strokeWidth = max(3f, cw * 0.013f)
+        rim.shader =
+            LinearGradient(
+                rect.left,
+                rect.top,
+                rect.right,
+                rect.bottom,
+                intArrayOf(
+                    Color.argb(240 * alpha / 255, 255, 255, 255),
+                    Color.argb(45 * alpha / 255, 255, 255, 255),
+                    Color.argb(45 * alpha / 255, 255, 255, 255),
+                    Color.argb(200 * alpha / 255, 255, 255, 255),
+                ),
+                floatArrayOf(0f, 0.3f, 0.7f, 1f),
+                Shader.TileMode.CLAMP,
+            )
+        canvas.drawRoundRect(rect, radius, radius, rim)
+
+        val inner = Paint(Paint.ANTI_ALIAS_FLAG)
+        inner.style = Paint.Style.STROKE
+        inner.strokeWidth = max(2f, cw * 0.005f)
+        inner.color = Color.argb(55 * alpha / 255, 255, 255, 255)
+        val inset = cw * 0.014f
+        canvas.drawRoundRect(RectF(rect.left + inset, rect.top + inset, rect.right - inset, rect.bottom - inset), radius - inset, radius - inset, inner)
+    }
+
     private fun drawCover(
         canvas: Canvas,
         bitmap: Bitmap,
@@ -251,7 +364,7 @@ object PosterCardPainter {
         val side = min(bitmap.width, bitmap.height)
         val srcLeft = (bitmap.width - side) / 2
         val srcTop = (bitmap.height - side) / 2
-        canvas.drawBitmap(bitmap, android.graphics.Rect(srcLeft, srcTop, srcLeft + side, srcTop + side), dest, paint)
+        canvas.drawBitmap(bitmap, Rect(srcLeft, srcTop, srcLeft + side, srcTop + side), dest, paint)
     }
 
     private fun strokePaint(base: Paint): Paint {
@@ -347,9 +460,16 @@ object PosterCardPainter {
         cy: Float,
         s: Float,
         ink: Paint,
+        waves: Boolean,
     ) {
         canvas.drawRect(cx - s * 0.7f, cy - s * 0.35f, cx - s * 0.2f, cy + s * 0.35f, ink)
         triangle(canvas, cx - s * 0.2f, cy - s * 0.35f, cx - s * 0.2f, cy + s * 0.35f, cx + s * 0.6f, cy + s * 0.9f, ink)
         triangle(canvas, cx - s * 0.2f, cy - s * 0.35f, cx + s * 0.6f, cy - s * 0.9f, cx + s * 0.6f, cy + s * 0.9f, ink)
+        if (waves) {
+            val p = strokePaint(ink)
+            p.strokeWidth = max(2f, s * 0.22f)
+            canvas.drawArc(RectF(cx - s * 0.1f, cy - s * 0.7f, cx + s * 1.3f, cy + s * 0.7f), -50f, 100f, false, p)
+            canvas.drawArc(RectF(cx - s * 0.1f, cy - s * 1.2f, cx + s * 1.9f, cy + s * 1.2f), -50f, 100f, false, p)
+        }
     }
 }
