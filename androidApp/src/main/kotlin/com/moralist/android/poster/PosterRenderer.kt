@@ -1,13 +1,14 @@
 package com.moralist.android.poster
 
 import android.graphics.Bitmap
+import android.graphics.Camera
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.ColorMatrix
 import android.graphics.ColorMatrixColorFilter
 import android.graphics.LinearGradient
+import android.graphics.Matrix
 import android.graphics.Paint
-import android.graphics.Path
 import android.graphics.RadialGradient
 import android.graphics.Rect
 import android.graphics.RectF
@@ -80,18 +81,51 @@ object PosterRenderer {
     ) {
         canvas.save()
         canvas.clipRect(0f, 0f, w, h)
-        drawBackground(canvas, w, h, state)
-        val photo = state.photo
         val cut = if (state.cutoutOn) state.cutout else null
-        if (photo != null && (cut == null || state.background == PosterBackground.ORIGINAL)) {
-            drawPhotoLayer(canvas, w, h, state, photo, t, true)
-        }
-        drawVignette(canvas, w, h, state)
-        drawCards(canvas, w, h, state, t, selected)
+        drawScene(canvas, w, h, state, t, cut)
+        val backdrop =
+            if (state.glass == PosterGlass.LIQUID && state.songs.isNotEmpty()) buildBackdrop(w, h, state, t, cut) else null
+        drawCards(canvas, w, h, state, t, selected, backdrop)
         if (cut != null) drawPhotoLayer(canvas, w, h, state, cut, t, false)
         drawTexts(canvas, w, h, state)
         drawWatermark(canvas, w, h, state)
         canvas.restore()
+    }
+
+    private fun drawScene(
+        canvas: Canvas,
+        w: Float,
+        h: Float,
+        state: PosterState,
+        t: Float,
+        cut: Bitmap?,
+    ) {
+        drawBackground(canvas, w, h, state)
+        val photo = state.photo
+        if (photo != null && (cut == null || state.background == PosterBackground.ORIGINAL)) {
+            drawPhotoLayer(canvas, w, h, state, photo, t, true)
+        }
+        drawVignette(canvas, w, h, state)
+    }
+
+    private fun buildBackdrop(
+        w: Float,
+        h: Float,
+        state: PosterState,
+        t: Float,
+        cut: Bitmap?,
+    ): Bitmap {
+        val bw = max(64, (w / 6f).toInt())
+        val bh = max(64, (h / 6f).toInt())
+        val small = Bitmap.createBitmap(bw, bh, Bitmap.Config.ARGB_8888)
+        val smallCanvas = Canvas(small)
+        smallCanvas.scale(bw / w, bh / h)
+        drawScene(smallCanvas, w, h, state, t, cut)
+        val tiny = Bitmap.createScaledBitmap(small, max(8, bw / 4), max(8, bh / 4), true)
+        val blurred = Bitmap.createScaledBitmap(tiny, bw, bh, true)
+        small.recycle()
+        if (tiny !== blurred) tiny.recycle()
+        return blurred
     }
 
     private fun drawBackground(
@@ -190,6 +224,22 @@ object PosterRenderer {
         }
     }
 
+    private fun tiltMatrix(
+        card: CardSettings,
+        cw: Float,
+    ): Matrix {
+        val matrix = Matrix()
+        if (card.tiltX == 0f && card.tiltY == 0f) return matrix
+        val camera = Camera()
+        camera.save()
+        camera.setLocation(0f, 0f, -(cw * 2.4f) / 72f)
+        camera.rotateX(card.tiltX)
+        camera.rotateY(card.tiltY)
+        camera.getMatrix(matrix)
+        camera.restore()
+        return matrix
+    }
+
     private fun drawCards(
         canvas: Canvas,
         w: Float,
@@ -197,9 +247,11 @@ object PosterRenderer {
         state: PosterState,
         t: Float,
         selected: Int,
+        backdrop: Bitmap?,
     ) {
         state.songs.forEachIndexed { index, song ->
             val card = state.cardFor(index)
+            val cw = card.size * w
             var cy = card.y * h
             var fade = 1f
             if (t >= 0f) {
@@ -207,10 +259,13 @@ object PosterRenderer {
                 cy += sin((t * 2f + index * 0.15f) * 2f * Math.PI.toFloat()) * h * 0.006f + (1f - intro) * h * 0.04f
                 fade = intro
             }
+            val full = Matrix()
+            full.setTranslate(card.x * w, cy)
+            full.preRotate(card.rotation)
+            full.preConcat(tiltMatrix(card, cw))
             canvas.save()
-            canvas.translate(card.x * w, cy)
-            canvas.rotate(card.rotation)
-            PosterCardPainter.draw(canvas, card.size * w, card, song, state.covers[song.id], state, fade, index == selected)
+            canvas.concat(full)
+            PosterCardPainter.draw(canvas, cw, card, song, state.covers[song.id], state, fade, index == selected, backdrop, full, w, h)
             canvas.restore()
         }
     }
@@ -225,29 +280,22 @@ object PosterRenderer {
         val logo = state.logo
         val name = state.appName
         if (logo == null && name.isBlank()) return
-        val iconSize = w * state.watermarkSize
+        val iconHeight = w * state.watermarkSize
         val textPaint = TextPaint(Paint.ANTI_ALIAS_FLAG)
         textPaint.color = Color.WHITE
         textPaint.alpha = 235
-        textPaint.textSize = iconSize * 0.72f
-        textPaint.typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
-        textPaint.setShadowLayer(iconSize * 0.08f, 0f, iconSize * 0.03f, Color.argb(120, 0, 0, 0))
-        val gap = iconSize * 0.3f
+        textPaint.textSize = iconHeight * 0.82f
+        textPaint.typeface = state.fontSemi
+        textPaint.setShadowLayer(iconHeight * 0.08f, 0f, iconHeight * 0.03f, Color.argb(120, 0, 0, 0))
+        val gap = iconHeight * 0.35f
         val textWidth = if (name.isBlank()) 0f else textPaint.measureText(name)
-        val iconWidth = if (logo == null) 0f else iconSize
-        val total = iconWidth + (if (logo != null && textWidth > 0f) gap else 0f) + textWidth
+        val logoWidth = if (logo == null) 0f else iconHeight * logo.width / logo.height
+        val total = logoWidth + (if (logo != null && textWidth > 0f) gap else 0f) + textWidth
         var x = (w - total) / 2f
         val centerY = state.watermarkY * h
         if (logo != null) {
-            val rect = RectF(x, centerY - iconSize / 2f, x + iconSize, centerY + iconSize / 2f)
-            val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
-            canvas.save()
-            val clip = Path()
-            clip.addRoundRect(rect, iconSize * 0.28f, iconSize * 0.28f, Path.Direction.CW)
-            canvas.clipPath(clip)
-            canvas.drawBitmap(logo, null, rect, paint)
-            canvas.restore()
-            x += iconSize + gap
+            PosterCardPainter.drawLogo(canvas, logo, x, centerY, iconHeight, Color.WHITE, 235)
+            x += logoWidth + gap
         }
         if (textWidth > 0f) canvas.drawText(name, x, centerY + textPaint.textSize * 0.35f, textPaint)
     }
@@ -266,8 +314,8 @@ object PosterRenderer {
             paint.color = item.color
             paint.typeface =
                 when (item.style) {
-                    PosterTextStyle.BOLD -> Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
-                    PosterTextStyle.CLEAN -> Typeface.create(Typeface.DEFAULT, Typeface.NORMAL)
+                    PosterTextStyle.BOLD -> state.fontSemi
+                    PosterTextStyle.CLEAN -> state.fontRegular
                     PosterTextStyle.SERIF -> Typeface.create(Typeface.SERIF, Typeface.BOLD)
                     PosterTextStyle.OUTLINE -> Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
                 }
