@@ -22,8 +22,8 @@ import kotlin.math.roundToInt
 
 object PosterVideo {
     private const val FPS = 30
-    private const val VIDEO_WIDTH = 720
-    private const val MOTION_WIDTH = 720
+    private const val SD_WIDTH = 720
+    private const val HD_WIDTH = 1080
     private const val MOTION_SECONDS = 3
     private const val TIMEOUT_US = 10_000L
 
@@ -41,7 +41,7 @@ object PosterVideo {
             val videoHeight = even16(width * state.posterHeight / POSTER_WIDTH)
             val format = MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC, videoWidth, videoHeight)
             format.setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface)
-            format.setInteger(MediaFormat.KEY_BIT_RATE, 6_000_000)
+            format.setInteger(MediaFormat.KEY_BIT_RATE, if (width >= 1000) 12_000_000 else 6_000_000)
             format.setInteger(MediaFormat.KEY_FRAME_RATE, FPS)
             format.setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 1)
             var codecRef: MediaCodec? = null
@@ -160,13 +160,14 @@ object PosterVideo {
     suspend fun makeMotionPhoto(
         context: Context,
         state: PosterState,
+        hd: Boolean,
         onProgress: (Int) -> Unit,
     ): Boolean =
         withContext(Dispatchers.IO) {
             val temp = File(context.cacheDir, "motion_tmp.mp4")
             try {
-                if (!encode(state, MOTION_SECONDS, MOTION_WIDTH, temp) { onProgress(it * 9 / 10) }) return@withContext false
-                val still = PosterExport.render(state)
+                if (!encode(state, MOTION_SECONDS, if (hd) HD_WIDTH else SD_WIDTH, temp) { onProgress(it * 9 / 10) }) return@withContext false
+                val still = PosterExport.render(state, if (hd) 2f else 1f)
                 val data = buildMotionPhoto(still, temp.readBytes())
                 val ok = saveBytes(context, data, "MVIMG_${System.currentTimeMillis()}.jpg", "image/jpeg", Environment.DIRECTORY_PICTURES)
                 onProgress(100)
@@ -182,12 +183,13 @@ object PosterVideo {
         context: Context,
         state: PosterState,
         seconds: Int,
+        hd: Boolean,
         onProgress: (Int) -> Unit,
     ): File? =
         withContext(Dispatchers.IO) {
             val directory = File(context.cacheDir, "images").apply { mkdirs() }
             val file = File(directory, "poster.mp4")
-            if (!encode(state, seconds, VIDEO_WIDTH, file, onProgress)) return@withContext null
+            if (!encode(state, seconds, if (hd) HD_WIDTH else SD_WIDTH, file, onProgress)) return@withContext null
             file
         }
 
