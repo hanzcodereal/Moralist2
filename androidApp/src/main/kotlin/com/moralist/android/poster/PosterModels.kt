@@ -2,6 +2,7 @@ package com.moralist.android.poster
 
 import android.graphics.Bitmap
 import android.graphics.Color
+import android.graphics.Typeface
 import android.net.Uri
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -33,7 +34,7 @@ enum class PosterFormat(val ratioW: Int, val ratioH: Int) {
 
 enum class PosterBackground { BLURRED, GRADIENT, PLAIN, ORIGINAL }
 
-enum class PosterGlass { CLEAR, MILK, SMOKED, DARK }
+enum class PosterGlass { LIQUID, CLEAR, MILK, SMOKED, DARK }
 
 enum class PosterGrade { ORIGINAL, WARM, COOL, FILM }
 
@@ -69,6 +70,9 @@ class CardSettings(
     var controls by mutableStateOf(true)
     var playing by mutableStateOf(true)
     var progress by mutableFloatStateOf(0.45f)
+    var volume by mutableFloatStateOf(0.7f)
+    var tiltX by mutableFloatStateOf(0f)
+    var tiltY by mutableFloatStateOf(0f)
 
     fun copyFrom(other: CardSettings) {
         x = other.x
@@ -79,6 +83,9 @@ class CardSettings(
         controls = other.controls
         playing = other.playing
         progress = other.progress
+        volume = other.volume
+        tiltX = other.tiltX
+        tiltY = other.tiltY
     }
 }
 
@@ -90,7 +97,7 @@ class PosterState {
 
     var format by mutableStateOf(PosterFormat.PORTRAIT)
     var background by mutableStateOf(PosterBackground.BLURRED)
-    var glass by mutableStateOf(PosterGlass.CLEAR)
+    var glass by mutableStateOf(PosterGlass.LIQUID)
     var grade by mutableStateOf(PosterGrade.ORIGINAL)
 
     var photoUri by mutableStateOf<Uri?>(null)
@@ -114,6 +121,8 @@ class PosterState {
 
     var logo by mutableStateOf<Bitmap?>(null)
     var appName by mutableStateOf("")
+    var fontRegular: Typeface = Typeface.DEFAULT
+    var fontSemi: Typeface = Typeface.DEFAULT_BOLD
     var watermarkOn by mutableStateOf(true)
     var watermarkSize by mutableFloatStateOf(0.055f)
     var watermarkY by mutableFloatStateOf(0.94f)
