@@ -221,6 +221,7 @@ fun SongMenu(
                                     title = song.customTitle ?: song.title,
                                     artist = song.customArtist ?: song.artists.joinToString { it.name },
                                     thumbnail = song.thumbnail,
+                                    durationSec = song.duration?.let { if (it > 36000L) (it / 1000L).toInt() else it.toInt() } ?: 0,
                                 ),
                             )
                         if (added) {
