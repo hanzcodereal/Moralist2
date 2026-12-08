@@ -13,9 +13,18 @@ import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.collectAsState
+import com.moralist.shared.db.MusicDatabase
+import org.koin.compose.koinInject
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
@@ -56,6 +65,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -78,13 +88,21 @@ import com.moralist.shared.generated.resources.poster_saved_video
 import com.moralist.shared.generated.resources.poster_saved_motion
 import com.moralist.shared.generated.resources.poster_export_failed
 import com.moralist.shared.generated.resources.poster_making
-import com.moralist.shared.generated.resources.poster_arr_collage
-import com.moralist.shared.generated.resources.poster_arr_column
-import com.moralist.shared.generated.resources.poster_arr_one_large
-import com.moralist.shared.generated.resources.poster_arr_orbit
-import com.moralist.shared.generated.resources.poster_arr_row
-import com.moralist.shared.generated.resources.poster_arr_stack
-import com.moralist.shared.generated.resources.poster_arrangement
+import com.moralist.shared.generated.resources.poster_tab_cards
+import com.moralist.shared.generated.resources.poster_card_x
+import com.moralist.shared.generated.resources.poster_card_y
+import com.moralist.shared.generated.resources.poster_card_scale
+import com.moralist.shared.generated.resources.poster_card_tilt
+import com.moralist.shared.generated.resources.poster_card_watermark
+import com.moralist.shared.generated.resources.poster_card_controls
+import com.moralist.shared.generated.resources.poster_card_icon_pause
+import com.moralist.shared.generated.resources.poster_card_icon_play
+import com.moralist.shared.generated.resources.poster_card_progress
+import com.moralist.shared.generated.resources.poster_card_reset
+import com.moralist.shared.generated.resources.poster_card_hint
+import com.moralist.shared.generated.resources.poster_watermark
+import com.moralist.shared.generated.resources.poster_watermark_size
+import com.moralist.shared.generated.resources.poster_watermark_y
 import com.moralist.shared.generated.resources.poster_background
 import com.moralist.shared.generated.resources.poster_bg_blurred
 import com.moralist.shared.generated.resources.poster_bg_gradient
@@ -93,8 +111,6 @@ import com.moralist.shared.generated.resources.poster_bg_plain
 import com.moralist.shared.generated.resources.poster_card_corner
 import com.moralist.shared.generated.resources.poster_card_opacity
 import com.moralist.shared.generated.resources.poster_card_shadow
-import com.moralist.shared.generated.resources.poster_card_shift
-import com.moralist.shared.generated.resources.poster_card_size
 import com.moralist.shared.generated.resources.poster_close
 import com.moralist.shared.generated.resources.poster_fmt_portrait
 import com.moralist.shared.generated.resources.poster_fmt_square
@@ -131,9 +147,10 @@ import com.moralist.shared.generated.resources.poster_saved
 import com.moralist.shared.generated.resources.poster_share
 import com.moralist.shared.generated.resources.poster_song_remove
 import com.moralist.shared.generated.resources.poster_songs_add
-import com.moralist.shared.generated.resources.poster_songs_add_hint
+import com.moralist.shared.generated.resources.poster_done
+import com.moralist.shared.generated.resources.poster_search
+import com.moralist.shared.generated.resources.poster_songs_none
 import com.moralist.shared.generated.resources.poster_songs_empty
-import com.moralist.shared.generated.resources.poster_tab_layout
 import com.moralist.shared.generated.resources.poster_tab_photo
 import com.moralist.shared.generated.resources.poster_tab_songs
 import com.moralist.shared.generated.resources.poster_tab_style
@@ -155,6 +172,7 @@ import com.moralist.shared.ui.icons.MoralistIcons
 import kotlinx.coroutines.launch
 import org.jetbrains.compose.resources.stringResource
 import java.io.File
+import kotlin.math.max
 import kotlin.math.min
 
 class PosterActivity : ComponentActivity() {
@@ -177,7 +195,7 @@ class PosterActivity : ComponentActivity() {
     }
 }
 
-private enum class PosterTab { SONGS, PHOTO, LAYOUT, STYLE, TEXT, EXPORT }
+private enum class PosterTab { SONGS, CARDS, PHOTO, STYLE, TEXT, EXPORT }
 
 private enum class PosterOutput { PICTURE, MOTION, VIDEO }
 
@@ -198,7 +216,16 @@ private fun PosterScreen(
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val state = remember { PosterState().also { it.songs.addAll(PosterDraft.songs) } }
+    val state =
+        remember {
+            PosterState().also {
+                it.songs.addAll(PosterDraft.songs)
+                it.logo = loadAppLogo(context)
+                it.appName = loadAppName(context)
+                it.syncCards()
+            }
+        }
+    var selectedCard by remember { mutableIntStateOf(0) }
     var tab by remember { mutableStateOf(PosterTab.SONGS) }
     var busy by remember { mutableStateOf(false) }
     var aiProgress by remember { mutableIntStateOf(-1) }
@@ -212,7 +239,7 @@ private fun PosterScreen(
     val permissionText = stringResource(Res.string.poster_permission_denied)
     val photoErrorText = stringResource(Res.string.poster_photo_unreadable)
     val shareTitle = stringResource(Res.string.poster_share)
-    val addHintText = stringResource(Res.string.poster_songs_add_hint)
+    var pickerOpen by remember { mutableStateOf(false) }
     val cutoutFailedText = stringResource(Res.string.poster_msg_cutout_failed)
     val enhanceFailedText = stringResource(Res.string.poster_msg_enhance_failed)
     val exportFailedText = stringResource(Res.string.poster_export_failed)
@@ -221,6 +248,8 @@ private fun PosterScreen(
 
     val songKey = state.songs.map { it.id }
     LaunchedEffect(songKey) {
+        state.syncCards()
+        if (selectedCard > state.songs.lastIndex) selectedCard = max(0, state.songs.lastIndex)
         state.songs.forEach { song ->
             val url = song.thumbnail
             if (url != null && state.covers[song.id] == null) {
@@ -345,6 +374,8 @@ private fun PosterScreen(
         }
     }
 
+    if (pickerOpen) SongPickerDialog(state) { pickerOpen = false }
+
     Column(modifier = Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()) {
         Row(
             modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp),
@@ -384,13 +415,31 @@ private fun PosterScreen(
         ) {
             val ratio = state.format.ratioW.toFloat() / state.format.ratioH
             val previewWidth = min(maxWidth.value, maxHeight.value * ratio).dp
-            Canvas(modifier = Modifier.size(previewWidth, previewWidth / ratio).clip(MaterialTheme.shapes.medium)) {
+            Canvas(
+                modifier =
+                    Modifier
+                        .size(previewWidth, previewWidth / ratio)
+                        .clip(MaterialTheme.shapes.medium)
+                        .pointerInput(tab, selectedCard) {
+                            if (tab == PosterTab.CARDS) {
+                                detectTransformGestures { _, pan, zoom, rotation ->
+                                    val card = state.songs.getOrNull(selectedCard)?.let { state.cards[it.id] }
+                                    if (card != null) {
+                                        card.x = (card.x + pan.x / size.width).coerceIn(-0.2f, 1.2f)
+                                        card.y = (card.y + pan.y / size.height).coerceIn(-0.2f, 1.2f)
+                                        card.size = (card.size * zoom).coerceIn(0.12f, 1.1f)
+                                        card.rotation = (card.rotation + rotation).coerceIn(-90f, 90f)
+                                    }
+                                }
+                            }
+                        },
+            ) {
                 val scale = size.width / POSTER_WIDTH
                 drawIntoCanvas { canvas ->
                     val native = canvas.nativeCanvas
                     native.save()
                     native.scale(scale, scale)
-                    PosterRenderer.draw(native, POSTER_WIDTH, state.posterHeight, state)
+                    PosterRenderer.draw(native, POSTER_WIDTH, state.posterHeight, state, -1f, if (tab == PosterTab.CARDS) selectedCard else -1)
                     native.restore()
                 }
             }
@@ -409,7 +458,7 @@ private fun PosterScreen(
                             when (item) {
                                 PosterTab.SONGS -> stringResource(Res.string.poster_tab_songs)
                                 PosterTab.PHOTO -> stringResource(Res.string.poster_tab_photo)
-                                PosterTab.LAYOUT -> stringResource(Res.string.poster_tab_layout)
+                                PosterTab.CARDS -> stringResource(Res.string.poster_tab_cards)
                                 PosterTab.STYLE -> stringResource(Res.string.poster_tab_style)
                                 PosterTab.TEXT -> stringResource(Res.string.poster_tab_text)
                                 PosterTab.EXPORT -> stringResource(Res.string.poster_tab_export)
@@ -433,10 +482,7 @@ private fun PosterScreen(
                 PosterTab.SONGS ->
                     SongsPanel(
                         state = state,
-                        onAddMore = {
-                            Toast.makeText(context, addHintText, Toast.LENGTH_LONG).show()
-                            onBack()
-                        },
+                        onAddMore = { pickerOpen = true },
                     )
                 PosterTab.PHOTO ->
                     PhotoPanel(
@@ -446,7 +492,7 @@ private fun PosterScreen(
                         onCutout = ::runCutout,
                         onEnhance = ::runEnhance,
                     )
-                PosterTab.LAYOUT -> LayoutPanel(state)
+                PosterTab.CARDS -> CardsPanel(state, selectedCard) { selectedCard = it }
                 PosterTab.STYLE -> StylePanel(state)
                 PosterTab.TEXT -> TextPanel(state)
                 PosterTab.EXPORT ->
@@ -570,7 +616,7 @@ private fun PhotoPanel(
 }
 
 @Composable
-private fun LayoutPanel(state: PosterState) {
+private fun StylePanel(state: PosterState) {
     SectionLabel(stringResource(Res.string.poster_format))
     ChoiceRow(PosterFormat.entries, state.format, { state.format = it }) {
         when (it) {
@@ -580,23 +626,17 @@ private fun LayoutPanel(state: PosterState) {
             PosterFormat.WIDE -> stringResource(Res.string.poster_fmt_wide)
         }
     }
-    SectionLabel(stringResource(Res.string.poster_arrangement))
-    ChoiceRow(PosterArrangement.entries, state.arrangement, { state.arrangement = it }) {
-        when (it) {
-            PosterArrangement.COLUMN -> stringResource(Res.string.poster_arr_column)
-            PosterArrangement.ROW -> stringResource(Res.string.poster_arr_row)
-            PosterArrangement.ONE_LARGE -> stringResource(Res.string.poster_arr_one_large)
-            PosterArrangement.STACK -> stringResource(Res.string.poster_arr_stack)
-            PosterArrangement.ORBIT -> stringResource(Res.string.poster_arr_orbit)
-            PosterArrangement.COLLAGE -> stringResource(Res.string.poster_arr_collage)
-        }
+    Row(modifier = Modifier.horizontalScroll(rememberScrollState())) {
+        FilterChip(
+            selected = state.watermarkOn,
+            onClick = { state.watermarkOn = !state.watermarkOn },
+            label = { Text(stringResource(Res.string.poster_watermark)) },
+        )
     }
-    LabeledSlider(stringResource(Res.string.poster_card_size), state.cardSize, 0.6f..1.4f) { state.cardSize = it }
-    LabeledSlider(stringResource(Res.string.poster_card_shift), state.cardShiftY, -0.4f..0.2f) { state.cardShiftY = it }
-}
-
-@Composable
-private fun StylePanel(state: PosterState) {
+    if (state.watermarkOn) {
+        LabeledSlider(stringResource(Res.string.poster_watermark_size), state.watermarkSize, 0.03f..0.1f) { state.watermarkSize = it }
+        LabeledSlider(stringResource(Res.string.poster_watermark_y), state.watermarkY, 0.05f..0.97f) { state.watermarkY = it }
+    }
     SectionLabel(stringResource(Res.string.poster_background))
     ChoiceRow(PosterBackground.entries, state.background, { state.background = it }) {
         when (it) {
@@ -769,4 +809,167 @@ private fun ExportPanel(
             OutlinedButton(enabled = !busy, onClick = onShare) { Text(stringResource(Res.string.poster_share)) }
         }
     }
+}
+
+@Composable
+private fun CardsPanel(
+    state: PosterState,
+    selected: Int,
+    onSelect: (Int) -> Unit,
+) {
+    if (state.songs.isEmpty()) {
+        Text(stringResource(Res.string.poster_songs_empty), color = MaterialTheme.colorScheme.onSurfaceVariant)
+        return
+    }
+    val index = selected.coerceIn(0, state.songs.lastIndex)
+    val card = state.cardFor(index)
+    Row(
+        modifier = Modifier.horizontalScroll(rememberScrollState()),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        state.songs.forEachIndexed { i, song ->
+            FilterChip(
+                selected = i == index,
+                onClick = { onSelect(i) },
+                label = { Text("${i + 1}. ${song.title}".take(18)) },
+            )
+        }
+    }
+    Text(
+        stringResource(Res.string.poster_card_hint),
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+    LabeledSlider(stringResource(Res.string.poster_card_x), card.x, -0.2f..1.2f) { card.x = it }
+    LabeledSlider(stringResource(Res.string.poster_card_y), card.y, -0.2f..1.2f) { card.y = it }
+    LabeledSlider(stringResource(Res.string.poster_card_scale), card.size, 0.12f..1.1f) { card.size = it }
+    LabeledSlider(stringResource(Res.string.poster_card_tilt), card.rotation, -90f..90f) { card.rotation = it }
+    Row(
+        modifier = Modifier.horizontalScroll(rememberScrollState()),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        FilterChip(
+            selected = card.watermark,
+            onClick = { card.watermark = !card.watermark },
+            label = { Text(stringResource(Res.string.poster_card_watermark)) },
+        )
+        FilterChip(
+            selected = card.controls,
+            onClick = { card.controls = !card.controls },
+            label = { Text(stringResource(Res.string.poster_card_controls)) },
+        )
+        if (card.controls) {
+            FilterChip(
+                selected = card.playing,
+                onClick = { card.playing = true },
+                label = { Text(stringResource(Res.string.poster_card_icon_pause)) },
+            )
+            FilterChip(
+                selected = !card.playing,
+                onClick = { card.playing = false },
+                label = { Text(stringResource(Res.string.poster_card_icon_play)) },
+            )
+        }
+    }
+    if (card.controls) {
+        LabeledSlider(stringResource(Res.string.poster_card_progress), card.progress, 0f..1f) { card.progress = it }
+    }
+    OutlinedButton(onClick = { card.copyFrom(state.defaultCard(index)) }) {
+        Text(stringResource(Res.string.poster_card_reset))
+    }
+}
+
+private fun loadAppLogo(context: android.content.Context): android.graphics.Bitmap? =
+    runCatching {
+        val drawable = context.packageManager.getApplicationIcon(context.packageName)
+        val size = 192
+        val bitmap = android.graphics.Bitmap.createBitmap(size, size, android.graphics.Bitmap.Config.ARGB_8888)
+        drawable.setBounds(0, 0, size, size)
+        drawable.draw(android.graphics.Canvas(bitmap))
+        bitmap
+    }.getOrNull()
+
+private fun loadAppName(context: android.content.Context): String =
+    runCatching { context.applicationInfo.loadLabel(context.packageManager).toString() }.getOrDefault("")
+
+@Composable
+private fun SongPickerDialog(
+    state: PosterState,
+    onDismiss: () -> Unit,
+) {
+    val database: MusicDatabase = koinInject()
+    val library by remember { database.dao().songsByRowIdAsc() }.collectAsState(initial = emptyList())
+    var query by remember { mutableStateOf("") }
+    val filtered =
+        remember(library, query) {
+            library.asReversed().filter { item ->
+                query.isBlank() ||
+                    item.song.title.contains(query, ignoreCase = true) ||
+                    item.artists.any { it.name.contains(query, ignoreCase = true) }
+            }.take(200)
+        }
+    val limitText = stringResource(Res.string.poster_limit)
+    val context = LocalContext.current
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        confirmButton = { TextButton(onClick = onDismiss) { Text(stringResource(Res.string.poster_done)) } },
+        title = { Text(stringResource(Res.string.poster_songs_add)) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(
+                    value = query,
+                    onValueChange = { query = it },
+                    modifier = Modifier.fillMaxWidth(),
+                    singleLine = true,
+                    placeholder = { Text(stringResource(Res.string.poster_search)) },
+                )
+                if (filtered.isEmpty()) {
+                    Text(stringResource(Res.string.poster_songs_none), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                LazyColumn(modifier = Modifier.heightIn(max = 360.dp)) {
+                    items(filtered, key = { it.song.id }) { item ->
+                        val id = item.song.id
+                        val checked = state.songs.any { it.id == id }
+                        Row(
+                            modifier =
+                                Modifier
+                                    .fillMaxWidth()
+                                    .clickable {
+                                        if (checked) {
+                                            state.songs.removeAll { it.id == id }
+                                            PosterDraft.songs.removeAll { it.id == id }
+                                        } else if (state.songs.size >= POSTER_MAX_SONGS) {
+                                            Toast.makeText(context, limitText, Toast.LENGTH_SHORT).show()
+                                        } else {
+                                            val song =
+                                                PosterSong(
+                                                    id = id,
+                                                    title = item.song.title,
+                                                    artist = item.artists.joinToString { it.name },
+                                                    thumbnail = item.song.thumbnailUrl,
+                                                    durationSec = item.song.duration.coerceAtLeast(0),
+                                                )
+                                            state.songs.add(song)
+                                            PosterDraft.add(song)
+                                        }
+                                    }.padding(vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(item.song.title, style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text(
+                                    item.artists.joinToString { it.name },
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                            Checkbox(checked = checked, onCheckedChange = null)
+                        }
+                    }
+                }
+            }
+        },
+    )
 }
