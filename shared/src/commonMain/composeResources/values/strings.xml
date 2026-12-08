@@ -3102,7 +3102,6 @@
     <string name="poster_close">Tutup</string>
     <string name="poster_tab_songs">Lagu</string>
     <string name="poster_tab_photo">Foto</string>
-    <string name="poster_tab_layout">Susunan</string>
     <string name="poster_tab_style">Gaya</string>
     <string name="poster_tab_text">Teks</string>
     <string name="poster_format">Format</string>
@@ -3110,13 +3109,6 @@
     <string name="poster_fmt_portrait">Potret</string>
     <string name="poster_fmt_story">Story</string>
     <string name="poster_fmt_wide">YouTube</string>
-    <string name="poster_arrangement">Susunan</string>
-    <string name="poster_arr_column">Kolom</string>
-    <string name="poster_arr_row">Baris</string>
-    <string name="poster_arr_one_large">Satu besar</string>
-    <string name="poster_arr_stack">Kipas</string>
-    <string name="poster_arr_orbit">Orbit</string>
-    <string name="poster_arr_collage">Kolase</string>
     <string name="poster_background">Latar</string>
     <string name="poster_bg_blurred">Sampul buram</string>
     <string name="poster_bg_gradient">Gradasi</string>
@@ -3143,8 +3135,6 @@
     <string name="poster_photo_shift_y">Geser atas-bawah</string>
     <string name="poster_photo_dim">Redup</string>
     <string name="poster_photo_unreadable">Foto tidak bisa dibuka</string>
-    <string name="poster_card_size">Ukuran kartu</string>
-    <string name="poster_card_shift">Posisi kartu</string>
     <string name="poster_card_corner">Sudut</string>
     <string name="poster_card_opacity">Kekeruhan</string>
     <string name="poster_card_shadow">Bayangan</string>
@@ -3186,4 +3176,22 @@
     <string name="poster_saved_motion">Foto bergerak disimpan di Galeri (Pictures/Moralist)</string>
     <string name="poster_export_failed">Poster tidak bisa dibuat. Coba lagi.</string>
     <string name="poster_making">Membuat… %1$d%%</string>
+    <string name="poster_tab_cards">Kartu</string>
+    <string name="poster_card_x">Kiri-kanan</string>
+    <string name="poster_card_y">Atas-bawah</string>
+    <string name="poster_card_scale">Ukuran</string>
+    <string name="poster_card_tilt">Kemiringan</string>
+    <string name="poster_card_watermark">Watermark kartu</string>
+    <string name="poster_card_controls">Tombol putar</string>
+    <string name="poster_card_icon_pause">Ikon jeda</string>
+    <string name="poster_card_icon_play">Ikon putar</string>
+    <string name="poster_card_progress">Posisi lagu</string>
+    <string name="poster_card_reset">Atur ulang kartu</string>
+    <string name="poster_card_hint">Geser, cubit, atau putar di pratinjau untuk mengatur kartu yang dipilih</string>
+    <string name="poster_watermark">Watermark semua</string>
+    <string name="poster_watermark_size">Ukuran watermark</string>
+    <string name="poster_watermark_y">Posisi watermark</string>
+    <string name="poster_done">Selesai</string>
+    <string name="poster_search">Cari lagu di perpustakaan</string>
+    <string name="poster_songs_none">Lagu tidak ditemukan</string>
 </resources>
