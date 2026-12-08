@@ -81,12 +81,17 @@ object PosterExport {
         b: Int,
     ) = if (a > b) a else b
 
-    suspend fun render(state: PosterState): Bitmap =
+    suspend fun render(
+        state: PosterState,
+        scale: Float = 1f,
+    ): Bitmap =
         withContext(Dispatchers.Default) {
-            val width = POSTER_WIDTH.toInt()
-            val height = state.posterHeight.toInt()
+            val width = (POSTER_WIDTH * scale).toInt()
+            val height = (state.posterHeight * scale).toInt()
             val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
-            PosterRenderer.draw(Canvas(bitmap), POSTER_WIDTH, state.posterHeight, state)
+            val canvas = Canvas(bitmap)
+            canvas.scale(scale, scale)
+            PosterRenderer.draw(canvas, POSTER_WIDTH, state.posterHeight, state)
             bitmap
         }
 
