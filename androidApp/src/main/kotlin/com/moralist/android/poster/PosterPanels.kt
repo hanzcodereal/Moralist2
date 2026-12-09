@@ -1,5 +1,7 @@
 package com.moralist.android.poster
 
+import com.moralist.shared.generated.resources.poster_song_length
+import com.moralist.shared.generated.resources.poster_card_sparkle
 import android.Manifest
 import android.content.pm.PackageManager
 import android.os.Build
@@ -90,12 +92,10 @@ import com.moralist.shared.generated.resources.poster_card_tilt
 import com.moralist.shared.generated.resources.poster_card_tilt_x
 import com.moralist.shared.generated.resources.poster_card_tilt_y
 import com.moralist.shared.generated.resources.poster_card_volume
-import com.moralist.shared.generated.resources.poster_card_watermark
 import com.moralist.shared.generated.resources.poster_card_x
 import com.moralist.shared.generated.resources.poster_card_y
 import com.moralist.shared.generated.resources.poster_close
 import com.moralist.shared.generated.resources.poster_done
-import com.moralist.shared.generated.resources.poster_enhance
 import com.moralist.shared.generated.resources.poster_export_failed
 import com.moralist.shared.generated.resources.poster_fmt_portrait
 import com.moralist.shared.generated.resources.poster_fmt_square
@@ -104,8 +104,6 @@ import com.moralist.shared.generated.resources.poster_fmt_wide
 import com.moralist.shared.generated.resources.poster_format
 import com.moralist.shared.generated.resources.poster_glass
 import com.moralist.shared.generated.resources.poster_glass_clear
-import com.moralist.shared.generated.resources.poster_hd
-import com.moralist.shared.generated.resources.poster_hd_hint
 import com.moralist.shared.generated.resources.poster_glass_dark
 import com.moralist.shared.generated.resources.poster_glass_liquid
 import com.moralist.shared.generated.resources.poster_glass_milk
@@ -120,7 +118,6 @@ import com.moralist.shared.generated.resources.poster_length
 import com.moralist.shared.generated.resources.poster_limit
 import com.moralist.shared.generated.resources.poster_making
 import com.moralist.shared.generated.resources.poster_msg_cutout_failed
-import com.moralist.shared.generated.resources.poster_msg_enhance_failed
 import com.moralist.shared.generated.resources.poster_out_motion
 import com.moralist.shared.generated.resources.poster_out_picture
 import com.moralist.shared.generated.resources.poster_out_video
@@ -152,7 +149,6 @@ import com.moralist.shared.generated.resources.poster_songs_add
 import com.moralist.shared.generated.resources.poster_songs_empty
 import com.moralist.shared.generated.resources.poster_songs_none
 import com.moralist.shared.generated.resources.poster_tab_cards
-import com.moralist.shared.generated.resources.poster_tab_export
 import com.moralist.shared.generated.resources.poster_tab_photo
 import com.moralist.shared.generated.resources.poster_tab_songs
 import com.moralist.shared.generated.resources.poster_tab_style
@@ -170,7 +166,6 @@ import com.moralist.shared.generated.resources.poster_text_x
 import com.moralist.shared.generated.resources.poster_text_y
 import com.moralist.shared.generated.resources.poster_title
 import com.moralist.shared.generated.resources.poster_vignette
-import com.moralist.shared.generated.resources.poster_watermark
 import com.moralist.shared.generated.resources.poster_watermark_size
 import com.moralist.shared.generated.resources.poster_watermark_y
 import com.moralist.shared.generated.resources.poster_working
@@ -293,17 +288,8 @@ internal fun StylePanel(state: PosterState) {
             PosterFormat.WIDE -> stringResource(Res.string.poster_fmt_wide)
         }
     }
-    Row(modifier = Modifier.horizontalScroll(rememberScrollState())) {
-        FilterChip(
-            selected = state.watermarkOn,
-            onClick = { state.watermarkOn = !state.watermarkOn },
-            label = { Text(stringResource(Res.string.poster_watermark)) },
-        )
-    }
-    if (state.watermarkOn) {
-        LabeledSlider(stringResource(Res.string.poster_watermark_size), state.watermarkSize, 0.03f..0.1f) { state.watermarkSize = it }
-        LabeledSlider(stringResource(Res.string.poster_watermark_y), state.watermarkY, 0.05f..0.97f) { state.watermarkY = it }
-    }
+    LabeledSlider(stringResource(Res.string.poster_watermark_size), state.watermarkSize, 0.03f..0.1f) { state.watermarkSize = it }
+    LabeledSlider(stringResource(Res.string.poster_watermark_y), state.watermarkY, 0.05f..0.97f) { state.watermarkY = it }
     SectionLabel(stringResource(Res.string.poster_background))
     ChoiceRow(PosterBackground.entries, state.background, { state.background = it }) {
         when (it) {
@@ -446,56 +432,6 @@ internal fun LabeledSlider(
 }
 
 @Composable
-internal fun ExportPanel(
-    output: PosterOutput,
-    onOutput: (PosterOutput) -> Unit,
-    seconds: Int,
-    onSeconds: (Int) -> Unit,
-    hd: Boolean,
-    onHd: (Boolean) -> Unit,
-    progress: Int,
-    busy: Boolean,
-    onSave: () -> Unit,
-    onShare: () -> Unit,
-) {
-    ChoiceRow(PosterOutput.entries, output, onOutput) {
-        when (it) {
-            PosterOutput.PICTURE -> stringResource(Res.string.poster_out_picture)
-            PosterOutput.MOTION -> stringResource(Res.string.poster_out_motion)
-            PosterOutput.VIDEO -> stringResource(Res.string.poster_out_video)
-        }
-    }
-    if (output == PosterOutput.VIDEO) {
-        SectionLabel(stringResource(Res.string.poster_length))
-        ChoiceRow(listOf(4, 6, 10), seconds, onSeconds) { stringResource(Res.string.poster_seconds, it) }
-    }
-    Row(modifier = Modifier.horizontalScroll(rememberScrollState())) {
-        FilterChip(
-            selected = hd,
-            onClick = { onHd(!hd) },
-            label = { Text(stringResource(Res.string.poster_hd)) },
-        )
-    }
-    if (hd) {
-        Text(
-            stringResource(Res.string.poster_hd_hint),
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-    }
-    if (progress >= 0) {
-        Text(stringResource(Res.string.poster_making, progress), style = MaterialTheme.typography.labelMedium)
-        LinearProgressIndicator(progress = { progress / 100f }, modifier = Modifier.fillMaxWidth())
-    }
-    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        Button(enabled = !busy, onClick = onSave) { Text(stringResource(Res.string.poster_save)) }
-        if (output != PosterOutput.MOTION) {
-            OutlinedButton(enabled = !busy, onClick = onShare) { Text(stringResource(Res.string.poster_share)) }
-        }
-    }
-}
-
-@Composable
 internal fun CardsPanel(
     state: PosterState,
     selected: Int,
@@ -507,15 +443,16 @@ internal fun CardsPanel(
     }
     val index = selected.coerceIn(0, state.songs.lastIndex)
     val card = state.cardFor(index)
+    val song = state.songs[index]
     Row(
         modifier = Modifier.horizontalScroll(rememberScrollState()),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        state.songs.forEachIndexed { i, song ->
+        state.songs.forEachIndexed { i, item ->
             FilterChip(
                 selected = i == index,
                 onClick = { onSelect(i) },
-                label = { Text("${i + 1}. ${song.title}".take(18)) },
+                label = { Text("${i + 1}. ${item.title}".take(18)) },
             )
         }
     }
@@ -523,16 +460,6 @@ internal fun CardsPanel(
         modifier = Modifier.horizontalScroll(rememberScrollState()),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        FilterChip(
-            selected = card.watermark,
-            onClick = { card.watermark = !card.watermark },
-            label = { Text(stringResource(Res.string.poster_card_watermark)) },
-        )
-        FilterChip(
-            selected = state.watermarkOn,
-            onClick = { state.watermarkOn = !state.watermarkOn },
-            label = { Text(stringResource(Res.string.poster_watermark)) },
-        )
         FilterChip(
             selected = card.controls,
             onClick = { card.controls = !card.controls },
@@ -550,6 +477,31 @@ internal fun CardsPanel(
                 label = { Text(stringResource(Res.string.poster_card_icon_play)) },
             )
         }
+        FilterChip(
+            selected = card.sparkle,
+            onClick = { card.sparkle = !card.sparkle },
+            label = { Text(stringResource(Res.string.poster_card_sparkle)) },
+        )
+    }
+    if (card.controls) {
+        val duration = song.durationSec
+        if (duration > 0) {
+            val elapsed = (duration * card.progress).toInt()
+            val label =
+                stringResource(Res.string.poster_card_progress) +
+                    " · ${elapsed / 60}:${(elapsed % 60).toString().padStart(2, '0')} / ${duration / 60}:${(duration % 60).toString().padStart(2, '0')}"
+            LabeledSlider(label, duration * card.progress, 0f..duration.toFloat()) { card.progress = (it / duration).coerceIn(0f, 1f) }
+        } else {
+            LabeledSlider(stringResource(Res.string.poster_card_progress), card.progress, 0f..1f) { card.progress = it }
+        }
+        val lengthLabel =
+            stringResource(Res.string.poster_song_length) +
+                if (duration > 0) " · ${duration / 60}:${(duration % 60).toString().padStart(2, '0')}" else ""
+        LabeledSlider(lengthLabel, duration.toFloat(), 0f..600f) {
+            val at = state.songs.indexOfFirst { item -> item.id == song.id }
+            if (at >= 0) state.songs[at] = state.songs[at].copy(durationSec = it.toInt())
+        }
+        LabeledSlider(stringResource(Res.string.poster_card_volume), card.volume, 0f..1f) { card.volume = it }
     }
     Text(
         stringResource(Res.string.poster_card_hint),
@@ -562,10 +514,6 @@ internal fun CardsPanel(
     LabeledSlider(stringResource(Res.string.poster_card_tilt), card.rotation, -90f..90f) { card.rotation = it }
     LabeledSlider(stringResource(Res.string.poster_card_tilt_x), card.tiltX, -60f..60f) { card.tiltX = it }
     LabeledSlider(stringResource(Res.string.poster_card_tilt_y), card.tiltY, -60f..60f) { card.tiltY = it }
-    if (card.controls) {
-        LabeledSlider(stringResource(Res.string.poster_card_progress), card.progress, 0f..1f) { card.progress = it }
-        LabeledSlider(stringResource(Res.string.poster_card_volume), card.volume, 0f..1f) { card.volume = it }
-    }
     OutlinedButton(onClick = { card.copyFrom(state.defaultCard(index)) }) {
         Text(stringResource(Res.string.poster_card_reset))
     }
