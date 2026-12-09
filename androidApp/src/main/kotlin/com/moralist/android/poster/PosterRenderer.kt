@@ -227,14 +227,18 @@ object PosterRenderer {
     private fun tiltMatrix(
         card: CardSettings,
         cw: Float,
+        wobbleX: Float,
+        wobbleY: Float,
     ): Matrix {
         val matrix = Matrix()
-        if (card.tiltX == 0f && card.tiltY == 0f) return matrix
+        val tiltX = card.tiltX + wobbleX
+        val tiltY = card.tiltY + wobbleY
+        if (tiltX == 0f && tiltY == 0f) return matrix
         val camera = Camera()
         camera.save()
         camera.setLocation(0f, 0f, -(cw * 2.4f) / 72f)
-        camera.rotateX(card.tiltX)
-        camera.rotateY(card.tiltY)
+        camera.rotateX(tiltX)
+        camera.rotateY(tiltY)
         camera.getMatrix(matrix)
         camera.restore()
         return matrix
@@ -254,18 +258,27 @@ object PosterRenderer {
             val cw = card.size * w
             var cy = card.y * h
             var fade = 1f
+            var wobbleX = 0f
+            var wobbleY = 0f
+            var twinkle = 1f
+            var shine = -1f
             if (t >= 0f) {
                 val intro = ((t * 12f) - index * 0.35f).coerceIn(0f, 1f)
-                cy += sin((t * 2f + index * 0.15f) * 2f * Math.PI.toFloat()) * h * 0.006f + (1f - intro) * h * 0.04f
+                val phase = (t * 2f + index * 0.15f) * 2f * Math.PI.toFloat()
+                cy += sin(phase) * h * 0.006f + (1f - intro) * h * 0.04f
+                wobbleY = sin(phase + 1f) * 4f
+                wobbleX = cos(phase) * 2f
+                twinkle = 0.6f + 0.4f * sin((t * 6f + index * 0.7f) * 2f * Math.PI.toFloat())
+                shine = (t * 2f + index * 0.22f) % 1f
                 fade = intro
             }
             val full = Matrix()
             full.setTranslate(card.x * w, cy)
             full.preRotate(card.rotation)
-            full.preConcat(tiltMatrix(card, cw))
+            full.preConcat(tiltMatrix(card, cw, wobbleX, wobbleY))
             canvas.save()
             canvas.concat(full)
-            PosterCardPainter.draw(canvas, cw, card, song, state.covers[song.id], state, fade, index == selected, backdrop, full, w, h)
+            PosterCardPainter.draw(canvas, cw, card, song, state.covers[song.id], state, fade, index == selected, backdrop, full, w, h, twinkle, shine)
             canvas.restore()
         }
     }
@@ -276,26 +289,36 @@ object PosterRenderer {
         h: Float,
         state: PosterState,
     ) {
-        if (!state.watermarkOn) return
         val logo = state.logo
         val name = state.appName
         if (logo == null && name.isBlank()) return
-        val iconHeight = w * state.watermarkSize
+        val iconSize = w * state.watermarkSize * 1.15f
         val textPaint = TextPaint(Paint.ANTI_ALIAS_FLAG)
         textPaint.color = Color.WHITE
-        textPaint.alpha = 235
-        textPaint.textSize = iconHeight * 0.82f
-        textPaint.typeface = state.fontSemi
-        textPaint.setShadowLayer(iconHeight * 0.08f, 0f, iconHeight * 0.03f, Color.argb(120, 0, 0, 0))
-        val gap = iconHeight * 0.35f
+        textPaint.alpha = 240
+        textPaint.textSize = iconSize * 0.7f
+        textPaint.typeface = state.fontRegular
+        textPaint.setShadowLayer(iconSize * 0.08f, 0f, iconSize * 0.03f, Color.argb(110, 0, 0, 0))
+        val gap = iconSize * 0.28f
         val textWidth = if (name.isBlank()) 0f else textPaint.measureText(name)
-        val logoWidth = if (logo == null) 0f else iconHeight * logo.width / logo.height
-        val total = logoWidth + (if (logo != null && textWidth > 0f) gap else 0f) + textWidth
+        val iconWidth = if (logo == null) 0f else iconSize
+        val total = iconWidth + (if (logo != null && textWidth > 0f) gap else 0f) + textWidth
         var x = (w - total) / 2f
         val centerY = state.watermarkY * h
         if (logo != null) {
-            PosterCardPainter.drawLogo(canvas, logo, x, centerY, iconHeight, Color.WHITE, 235)
-            x += logoWidth + gap
+            val box = RectF(x, centerY - iconSize / 2f, x + iconSize, centerY + iconSize / 2f)
+            val boxPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+            boxPaint.color = Color.argb(245, 12, 12, 12)
+            canvas.drawRoundRect(box, iconSize * 0.24f, iconSize * 0.24f, boxPaint)
+            val edge = Paint(Paint.ANTI_ALIAS_FLAG)
+            edge.style = Paint.Style.STROKE
+            edge.strokeWidth = max(1.5f, iconSize * 0.02f)
+            edge.color = Color.argb(60, 255, 255, 255)
+            canvas.drawRoundRect(box, iconSize * 0.24f, iconSize * 0.24f, edge)
+            val glyphWidth = iconSize * 0.7f
+            val glyphHeight = glyphWidth * logo.height / logo.width
+            PosterCardPainter.drawLogo(canvas, logo, box.left + (iconSize - glyphWidth) / 2f, centerY, glyphHeight, Color.WHITE, 250)
+            x += iconSize + gap
         }
         if (textWidth > 0f) canvas.drawText(name, x, centerY + textPaint.textSize * 0.35f, textPaint)
     }
