@@ -339,8 +339,7 @@ object PosterRenderer {
                 when (item.style) {
                     PosterTextStyle.BOLD -> state.fontSemi
                     PosterTextStyle.CLEAN -> state.fontRegular
-                    PosterTextStyle.SERIF -> Typeface.create(Typeface.SERIF, Typeface.BOLD)
-                    PosterTextStyle.OUTLINE -> Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+                    PosterTextStyle.OUTLINE -> state.fontSemi
                 }
             val x = item.x * w
             var y = item.y * h
