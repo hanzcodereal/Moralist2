@@ -38,7 +38,7 @@ enum class PosterGlass { LIQUID, CLEAR, MILK, SMOKED, DARK }
 
 enum class PosterGrade { ORIGINAL, WARM, COOL, FILM }
 
-enum class PosterTextStyle { BOLD, CLEAN, SERIF, OUTLINE }
+enum class PosterTextStyle { BOLD, CLEAN, OUTLINE }
 
 class PosterText(
     text: String,
