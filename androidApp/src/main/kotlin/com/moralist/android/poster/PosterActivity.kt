@@ -173,7 +173,6 @@ import com.moralist.shared.generated.resources.poster_text_delete
 import com.moralist.shared.generated.resources.poster_text_limit
 import com.moralist.shared.generated.resources.poster_text_outline
 import com.moralist.shared.generated.resources.poster_text_placeholder
-import com.moralist.shared.generated.resources.poster_text_serif
 import com.moralist.shared.generated.resources.poster_text_size
 import com.moralist.shared.generated.resources.poster_text_x
 import com.moralist.shared.generated.resources.poster_text_y
