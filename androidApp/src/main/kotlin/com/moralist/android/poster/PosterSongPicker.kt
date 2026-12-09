@@ -90,12 +90,10 @@ import com.moralist.shared.generated.resources.poster_card_tilt
 import com.moralist.shared.generated.resources.poster_card_tilt_x
 import com.moralist.shared.generated.resources.poster_card_tilt_y
 import com.moralist.shared.generated.resources.poster_card_volume
-import com.moralist.shared.generated.resources.poster_card_watermark
 import com.moralist.shared.generated.resources.poster_card_x
 import com.moralist.shared.generated.resources.poster_card_y
 import com.moralist.shared.generated.resources.poster_close
 import com.moralist.shared.generated.resources.poster_done
-import com.moralist.shared.generated.resources.poster_enhance
 import com.moralist.shared.generated.resources.poster_export_failed
 import com.moralist.shared.generated.resources.poster_fmt_portrait
 import com.moralist.shared.generated.resources.poster_fmt_square
@@ -104,8 +102,6 @@ import com.moralist.shared.generated.resources.poster_fmt_wide
 import com.moralist.shared.generated.resources.poster_format
 import com.moralist.shared.generated.resources.poster_glass
 import com.moralist.shared.generated.resources.poster_glass_clear
-import com.moralist.shared.generated.resources.poster_hd
-import com.moralist.shared.generated.resources.poster_hd_hint
 import com.moralist.shared.generated.resources.poster_glass_dark
 import com.moralist.shared.generated.resources.poster_glass_liquid
 import com.moralist.shared.generated.resources.poster_glass_milk
@@ -120,7 +116,6 @@ import com.moralist.shared.generated.resources.poster_length
 import com.moralist.shared.generated.resources.poster_limit
 import com.moralist.shared.generated.resources.poster_making
 import com.moralist.shared.generated.resources.poster_msg_cutout_failed
-import com.moralist.shared.generated.resources.poster_msg_enhance_failed
 import com.moralist.shared.generated.resources.poster_out_motion
 import com.moralist.shared.generated.resources.poster_out_picture
 import com.moralist.shared.generated.resources.poster_out_video
@@ -152,7 +147,6 @@ import com.moralist.shared.generated.resources.poster_songs_add
 import com.moralist.shared.generated.resources.poster_songs_empty
 import com.moralist.shared.generated.resources.poster_songs_none
 import com.moralist.shared.generated.resources.poster_tab_cards
-import com.moralist.shared.generated.resources.poster_tab_export
 import com.moralist.shared.generated.resources.poster_tab_photo
 import com.moralist.shared.generated.resources.poster_tab_songs
 import com.moralist.shared.generated.resources.poster_tab_style
@@ -170,7 +164,6 @@ import com.moralist.shared.generated.resources.poster_text_x
 import com.moralist.shared.generated.resources.poster_text_y
 import com.moralist.shared.generated.resources.poster_title
 import com.moralist.shared.generated.resources.poster_vignette
-import com.moralist.shared.generated.resources.poster_watermark
 import com.moralist.shared.generated.resources.poster_watermark_size
 import com.moralist.shared.generated.resources.poster_watermark_y
 import com.moralist.shared.generated.resources.poster_working
@@ -194,7 +187,7 @@ private data class PickItem(
     val durationSec: Int,
 )
 
-private fun durationSeconds(raw: Long?): Int = raw?.let { if (it > 36000L) (it / 1000L).toInt() else it.toInt() } ?: 0
+internal fun durationSeconds(raw: Long?): Int = raw?.let { if (it > 36000L) (it / 1000L).toInt() else it.toInt() } ?: 0
 
 @Composable
 internal fun SongPickerDialog(
