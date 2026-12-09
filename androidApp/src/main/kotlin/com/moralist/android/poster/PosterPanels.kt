@@ -160,7 +160,6 @@ import com.moralist.shared.generated.resources.poster_text_delete
 import com.moralist.shared.generated.resources.poster_text_limit
 import com.moralist.shared.generated.resources.poster_text_outline
 import com.moralist.shared.generated.resources.poster_text_placeholder
-import com.moralist.shared.generated.resources.poster_text_serif
 import com.moralist.shared.generated.resources.poster_text_size
 import com.moralist.shared.generated.resources.poster_text_x
 import com.moralist.shared.generated.resources.poster_text_y
@@ -365,7 +364,6 @@ internal fun TextPanel(state: PosterState) {
         when (it) {
             PosterTextStyle.BOLD -> stringResource(Res.string.poster_text_bold)
             PosterTextStyle.CLEAN -> stringResource(Res.string.poster_text_clean)
-            PosterTextStyle.SERIF -> stringResource(Res.string.poster_text_serif)
             PosterTextStyle.OUTLINE -> stringResource(Res.string.poster_text_outline)
         }
     }
