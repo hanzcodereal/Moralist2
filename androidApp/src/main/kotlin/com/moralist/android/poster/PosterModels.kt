@@ -66,7 +66,7 @@ class CardSettings(
     var y by mutableFloatStateOf(y)
     var size by mutableFloatStateOf(size)
     var rotation by mutableFloatStateOf(rotation)
-    var watermark by mutableStateOf(true)
+    var sparkle by mutableStateOf(true)
     var controls by mutableStateOf(true)
     var playing by mutableStateOf(true)
     var progress by mutableFloatStateOf(0.45f)
@@ -79,7 +79,7 @@ class CardSettings(
         y = other.y
         size = other.size
         rotation = other.rotation
-        watermark = other.watermark
+        sparkle = other.sparkle
         controls = other.controls
         playing = other.playing
         progress = other.progress
@@ -123,7 +123,6 @@ class PosterState {
     var appName by mutableStateOf("")
     var fontRegular: Typeface = Typeface.DEFAULT
     var fontSemi: Typeface = Typeface.DEFAULT_BOLD
-    var watermarkOn by mutableStateOf(true)
     var watermarkSize by mutableFloatStateOf(0.055f)
     var watermarkY by mutableFloatStateOf(0.94f)
 
@@ -137,8 +136,12 @@ class PosterState {
             x = if (even) 0.3f else 0.7f,
             y = (0.3f + 0.16f * index).coerceAtMost(0.8f),
             size = size,
-            rotation = if (even) -6f else 6f,
-        ).also { it.progress = 0.15f + 0.17f * (index % 5) }
+            rotation = if (even) -5f else 5f,
+        ).also {
+            it.progress = 0.15f + 0.17f * (index % 5)
+            it.tiltY = if (even) 12f else -12f
+            it.tiltX = 3f
+        }
     }
 
     fun cardFor(index: Int): CardSettings {
