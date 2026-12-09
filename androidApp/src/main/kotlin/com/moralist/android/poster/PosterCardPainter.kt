@@ -75,6 +75,8 @@ object PosterCardPainter {
         toPoster: Matrix,
         posterW: Float,
         posterH: Float,
+        twinkle: Float,
+        shine: Float,
     ) {
         val ch = height(cw, card.controls)
         val rect = RectF(-cw / 2f, -ch / 2f, cw / 2f, ch / 2f)
@@ -100,7 +102,7 @@ object PosterCardPainter {
         }
 
         if (liquid) {
-            drawLiquid(canvas, rect, radius, cw, alpha, tint, backdrop!!, toPoster, posterW, posterH)
+            drawLiquid(canvas, rect, radius, cw, alpha, tint, backdrop!!, toPoster, posterW, posterH, shine)
         } else {
             val base: Int
             val baseAlpha: Int
@@ -162,7 +164,7 @@ object PosterCardPainter {
 
         val headerY = top + cw * 0.1f
         val logo = state.logo
-        if (card.watermark && state.watermarkOn) {
+        run {
             var nameX = left
             if (logo != null) {
                 nameX += drawLogo(canvas, logo, left, headerY, cw * 0.05f, textColor, (alpha * 0.9f).toInt()) + cw * 0.02f
@@ -260,6 +262,10 @@ object PosterCardPainter {
             drawSpeaker(canvas, right - cw * 0.05f, volumeY, cw * 0.017f, ink, true)
         }
 
+        if (card.sparkle && alpha > 0) {
+            drawSparkle(canvas, rect.right - radius * 0.3f, rect.top + radius * 0.3f, cw * 0.15f * twinkle, alpha)
+        }
+
         if (highlight) {
             val outline = Paint(Paint.ANTI_ALIAS_FLAG)
             outline.style = Paint.Style.STROKE
@@ -282,6 +288,7 @@ object PosterCardPainter {
         toPoster: Matrix,
         posterW: Float,
         posterH: Float,
+        shine: Float,
     ) {
         val inverse = Matrix()
         if (toPoster.invert(inverse)) {
@@ -306,7 +313,7 @@ object PosterCardPainter {
 
         val body = Paint(Paint.ANTI_ALIAS_FLAG)
         body.color = mix(Color.WHITE, tint, 0.3f)
-        body.alpha = 30 * alpha / 255
+        body.alpha = 46 * alpha / 255
         canvas.drawRoundRect(rect, radius, radius, body)
 
         val light = Paint(Paint.ANTI_ALIAS_FLAG)
@@ -317,15 +324,37 @@ object PosterCardPainter {
                 rect.right,
                 rect.bottom,
                 intArrayOf(
-                    Color.argb(95 * alpha / 255, 255, 255, 255),
+                    Color.argb(115 * alpha / 255, 255, 255, 255),
                     Color.argb(0, 255, 255, 255),
                     Color.argb(0, 255, 255, 255),
-                    Color.argb(50 * alpha / 255, 255, 255, 255),
+                    Color.argb(60 * alpha / 255, 255, 255, 255),
                 ),
                 floatArrayOf(0f, 0.42f, 0.74f, 1f),
                 Shader.TileMode.CLAMP,
             )
         canvas.drawRoundRect(rect, radius, radius, light)
+
+        if (shine >= 0f) {
+            val band = Paint(Paint.ANTI_ALIAS_FLAG)
+            val startX = rect.left - cw * 0.9f + shine * cw * 2.2f
+            band.shader =
+                LinearGradient(
+                    startX,
+                    rect.top,
+                    startX + cw * 0.9f,
+                    rect.bottom,
+                    intArrayOf(
+                        Color.argb(0, 255, 255, 255),
+                        Color.argb(0, 255, 255, 255),
+                        Color.argb(80 * alpha / 255, 255, 255, 255),
+                        Color.argb(0, 255, 255, 255),
+                        Color.argb(0, 255, 255, 255),
+                    ),
+                    floatArrayOf(0f, 0.34f, 0.5f, 0.66f, 1f),
+                    Shader.TileMode.CLAMP,
+                )
+            canvas.drawRoundRect(rect, radius, radius, band)
+        }
 
         val rim = Paint(Paint.ANTI_ALIAS_FLAG)
         rim.style = Paint.Style.STROKE
@@ -353,6 +382,52 @@ object PosterCardPainter {
         inner.color = Color.argb(55 * alpha / 255, 255, 255, 255)
         val inset = cw * 0.014f
         canvas.drawRoundRect(RectF(rect.left + inset, rect.top + inset, rect.right - inset, rect.bottom - inset), radius - inset, radius - inset, inner)
+    }
+
+    private fun starPath(
+        cx: Float,
+        cy: Float,
+        length: Float,
+    ): Path {
+        val k = length * 0.1f
+        val path = Path()
+        path.moveTo(cx, cy - length)
+        path.quadTo(cx + k, cy - k, cx + length, cy)
+        path.quadTo(cx + k, cy + k, cx, cy + length)
+        path.quadTo(cx - k, cy + k, cx - length, cy)
+        path.quadTo(cx - k, cy - k, cx, cy - length)
+        path.close()
+        return path
+    }
+
+    private fun drawSparkle(
+        canvas: Canvas,
+        cx: Float,
+        cy: Float,
+        length: Float,
+        alpha: Int,
+    ) {
+        if (length <= 1f) return
+        val glow = Paint(Paint.ANTI_ALIAS_FLAG)
+        glow.shader =
+            android.graphics.RadialGradient(
+                cx,
+                cy,
+                length * 0.55f,
+                Color.argb(110 * alpha / 255, 255, 255, 255),
+                Color.argb(0, 255, 255, 255),
+                Shader.TileMode.CLAMP,
+            )
+        canvas.drawCircle(cx, cy, length * 0.55f, glow)
+        val star = Paint(Paint.ANTI_ALIAS_FLAG)
+        star.color = Color.WHITE
+        star.alpha = 240 * alpha / 255
+        canvas.drawPath(starPath(cx, cy, length), star)
+        canvas.save()
+        canvas.rotate(45f, cx, cy)
+        star.alpha = 170 * alpha / 255
+        canvas.drawPath(starPath(cx, cy, length * 0.55f), star)
+        canvas.restore()
     }
 
     private fun drawCover(
