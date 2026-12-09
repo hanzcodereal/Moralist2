@@ -1,5 +1,7 @@
 package com.moralist.android.poster
 
+import com.moralist.shared.generated.resources.poster_msg_enhance_failed
+import com.moralist.shared.generated.resources.poster_export_title
 import android.Manifest
 import android.content.pm.PackageManager
 import android.os.Build
@@ -12,6 +14,9 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.isSystemInDarkTheme
+import com.moralist.shared.settings.Settings
+import com.moralist.shared.ui.theme.resolveThemeSeedColor
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.clickable
@@ -79,11 +84,8 @@ import com.moralist.android.ui.theme.MoralistTheme
 import com.moralist.shared.generated.resources.Res
 import com.moralist.shared.generated.resources.poster_photo_cutout
 import com.moralist.shared.generated.resources.poster_photo_cutout_remove
-import com.moralist.shared.generated.resources.poster_enhance
 import com.moralist.shared.generated.resources.poster_working
 import com.moralist.shared.generated.resources.poster_msg_cutout_failed
-import com.moralist.shared.generated.resources.poster_msg_enhance_failed
-import com.moralist.shared.generated.resources.poster_tab_export
 import com.moralist.shared.generated.resources.poster_out_picture
 import com.moralist.shared.generated.resources.poster_out_motion
 import com.moralist.shared.generated.resources.poster_out_video
@@ -98,14 +100,12 @@ import com.moralist.shared.generated.resources.poster_card_x
 import com.moralist.shared.generated.resources.poster_card_y
 import com.moralist.shared.generated.resources.poster_card_scale
 import com.moralist.shared.generated.resources.poster_card_tilt
-import com.moralist.shared.generated.resources.poster_card_watermark
 import com.moralist.shared.generated.resources.poster_card_controls
 import com.moralist.shared.generated.resources.poster_card_icon_pause
 import com.moralist.shared.generated.resources.poster_card_icon_play
 import com.moralist.shared.generated.resources.poster_card_progress
 import com.moralist.shared.generated.resources.poster_card_reset
 import com.moralist.shared.generated.resources.poster_card_hint
-import com.moralist.shared.generated.resources.poster_watermark
 import com.moralist.shared.generated.resources.poster_watermark_size
 import com.moralist.shared.generated.resources.poster_watermark_y
 import com.moralist.shared.generated.resources.poster_background
@@ -123,9 +123,8 @@ import com.moralist.shared.generated.resources.poster_fmt_story
 import com.moralist.shared.generated.resources.poster_fmt_wide
 import com.moralist.shared.generated.resources.poster_format
 import com.moralist.shared.generated.resources.poster_glass
+import com.moralist.shared.generated.resources.poster_audio_failed
 import com.moralist.shared.generated.resources.poster_glass_clear
-import com.moralist.shared.generated.resources.poster_hd
-import com.moralist.shared.generated.resources.poster_hd_hint
 import com.moralist.shared.generated.resources.poster_glass_liquid
 import com.moralist.shared.generated.resources.poster_card_tilt_x
 import com.moralist.shared.generated.resources.poster_card_tilt_y
@@ -192,8 +191,26 @@ class PosterActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         setContent {
-            MoralistTheme {
-                Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.surface) {
+            Settings.shared.systemInDarkTheme = isSystemInDarkTheme()
+            val darkTheme = Settings.shared.getCurrentThemeIsDark()
+            val pureBlack = Settings.shared.isPureBlackTheme(darkTheme)
+            val materialYouEnabled = Settings.shared.materialYouEnabled
+            MoralistTheme(
+                darkTheme = darkTheme,
+                dynamicColor = materialYouEnabled && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S,
+                themeColor =
+                    resolveThemeSeedColor(
+                        materialYouEnabled = materialYouEnabled,
+                        songArtworkColorsEnabled = false,
+                        selectedThemeColor = Settings.shared.selectedThemeColor,
+                        artworkSeedColor = null,
+                    ),
+                pureBlack = pureBlack,
+            ) {
+                Surface(
+                    modifier = Modifier.fillMaxSize(),
+                    color = if (pureBlack) Color.Black else MaterialTheme.colorScheme.surface,
+                ) {
                     PosterScreen(
                         onBack = { finish() },
                         onClose = {
@@ -207,9 +224,7 @@ class PosterActivity : ComponentActivity() {
     }
 }
 
-internal enum class PosterTab { SONGS, CARDS, PHOTO, STYLE, TEXT, EXPORT }
-
-internal enum class PosterOutput { PICTURE, MOTION, VIDEO }
+internal enum class PosterTab { SONGS, CARDS, PHOTO, STYLE, TEXT }
 
 internal val textPalette =
     listOf(
@@ -239,36 +254,48 @@ private fun PosterScreen(
                 it.syncCards()
             }
         }
+    val options = remember { ExportOptions() }
     var selectedCard by remember { mutableIntStateOf(0) }
     var tab by remember { mutableStateOf(PosterTab.SONGS) }
     var busy by remember { mutableStateOf(false) }
     var aiProgress by remember { mutableIntStateOf(-1) }
     var exportProgress by remember { mutableIntStateOf(-1) }
-    var output by remember { mutableStateOf(PosterOutput.PICTURE) }
-    var seconds by remember { mutableIntStateOf(6) }
-    var hdExport by remember { mutableStateOf(true) }
+    var sheetOpen by remember { mutableStateOf(false) }
+    var pickerOpen by remember { mutableStateOf(false) }
     var pendingAction by remember { mutableStateOf<(() -> Unit)?>(null) }
+    val database: MusicDatabase = koinInject()
 
     val savedText = stringResource(Res.string.poster_saved)
     val saveFailedText = stringResource(Res.string.poster_save_failed)
     val permissionText = stringResource(Res.string.poster_permission_denied)
     val photoErrorText = stringResource(Res.string.poster_photo_unreadable)
     val shareTitle = stringResource(Res.string.poster_share)
-    var pickerOpen by remember { mutableStateOf(false) }
     val cutoutFailedText = stringResource(Res.string.poster_msg_cutout_failed)
-    val enhanceFailedText = stringResource(Res.string.poster_msg_enhance_failed)
     val exportFailedText = stringResource(Res.string.poster_export_failed)
     val savedVideoText = stringResource(Res.string.poster_saved_video)
     val savedMotionText = stringResource(Res.string.poster_saved_motion)
+    val audioFailedText = stringResource(Res.string.poster_audio_failed)
+    val enhanceFailedText = stringResource(Res.string.poster_msg_enhance_failed)
 
     val songKey = state.songs.map { it.id }
     LaunchedEffect(songKey) {
         state.syncCards()
         if (selectedCard > state.songs.lastIndex) selectedCard = max(0, state.songs.lastIndex)
-        state.songs.forEach { song ->
+        state.songs.toList().forEach { song ->
             val url = song.thumbnail
             if (url != null && state.covers[song.id] == null) {
                 PosterExport.loadCover(url)?.let { state.covers[song.id] = it }
+            }
+        }
+    }
+    LaunchedEffect(songKey) {
+        state.songs.toList().forEach { song ->
+            if (song.durationSec <= 0) {
+                val seconds = lookupDurationSeconds(database, song)
+                if (seconds > 0) {
+                    val at = state.songs.indexOfFirst { it.id == song.id }
+                    if (at >= 0) state.songs[at] = state.songs[at].copy(durationSec = seconds)
+                }
             }
         }
     }
@@ -290,68 +317,6 @@ private fun PosterScreen(
             }
         }
 
-    fun runExport(
-        share: Boolean,
-        forced: PosterOutput? = null,
-    ) {
-        val kind = forced ?: output
-        val hd = hdExport
-        scope.launch {
-            busy = true
-            exportProgress = 0
-            val originalPhoto = state.photo
-            val originalCutout = state.cutout
-            var swapped = false
-            try {
-                if (hd && originalPhoto != null && max(originalPhoto.width, originalPhoto.height) < 1400) {
-                    val enhanced = PosterAi.enhance(context, originalPhoto) { exportProgress = it * 4 / 10 }
-                    if (enhanced != null) {
-                        state.photo = enhanced
-                        if (state.cutoutOn && originalCutout != null) state.cutout = PosterAi.combine(enhanced, originalCutout)
-                        swapped = true
-                    } else {
-                        Toast.makeText(context, enhanceFailedText, Toast.LENGTH_SHORT).show()
-                    }
-                }
-                exportProgress = 40
-                when (kind) {
-                    PosterOutput.PICTURE -> {
-                        val bitmap = PosterExport.render(state, if (hd) 2f else 1f)
-                        exportProgress = 85
-                        if (share) {
-                            if (!PosterExport.share(context, bitmap, shareTitle)) Toast.makeText(context, exportFailedText, Toast.LENGTH_SHORT).show()
-                        } else {
-                            val ok = PosterExport.saveToGallery(context, bitmap)
-                            Toast.makeText(context, if (ok) savedText else saveFailedText, Toast.LENGTH_SHORT).show()
-                        }
-                    }
-                    PosterOutput.MOTION -> {
-                        val ok = PosterVideo.makeMotionPhoto(context, state, hd) { exportProgress = 40 + it * 6 / 10 }
-                        Toast.makeText(context, if (ok) savedMotionText else exportFailedText, Toast.LENGTH_SHORT).show()
-                    }
-                    PosterOutput.VIDEO -> {
-                        val file: File? = PosterVideo.makeVideo(context, state, seconds, hd) { exportProgress = 40 + it * 6 / 10 }
-                        if (file == null) {
-                            Toast.makeText(context, exportFailedText, Toast.LENGTH_SHORT).show()
-                        } else if (share) {
-                            PosterVideo.shareVideo(context, file, shareTitle)
-                        } else {
-                            val ok = PosterVideo.saveVideo(context, file)
-                            Toast.makeText(context, if (ok) savedVideoText else saveFailedText, Toast.LENGTH_SHORT).show()
-                        }
-                    }
-                }
-            } finally {
-                if (swapped) {
-                    state.photo = originalPhoto
-                    state.cutout = originalCutout
-                }
-                exportProgress = -1
-                busy = false
-            }
-        }
-    }
-
     val permissionLauncher =
         rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
             if (granted) pendingAction?.invoke() else Toast.makeText(context, permissionText, Toast.LENGTH_SHORT).show()
@@ -369,8 +334,6 @@ private fun PosterScreen(
             action()
         }
     }
-
-    fun requestSave() = withStoragePermission { runExport(false, PosterOutput.PICTURE) }
 
     fun runCutout() {
         if (state.cutout != null) {
@@ -391,7 +354,47 @@ private fun PosterScreen(
         }
     }
 
+    fun startExport(share: Boolean) {
+        scope.launch {
+            busy = true
+            exportProgress = 0
+            val result =
+                try {
+                    PosterExporter.export(context, state, options, share, shareTitle) { exportProgress = it }
+                } catch (error: CancellationException) {
+                    throw error
+                } catch (error: Exception) {
+                    ExportResult(false, options.output, share, false)
+                }
+            exportProgress = -1
+            busy = false
+            val message =
+                when {
+                    !result.ok -> exportFailedText
+                    result.shared -> null
+                    result.output == PosterOutput.VIDEO -> savedVideoText
+                    result.output == PosterOutput.MOTION -> savedMotionText
+                    else -> savedText
+                }
+            if (message != null) Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
+            if (result.ok && result.audioFailed) Toast.makeText(context, audioFailedText, Toast.LENGTH_LONG).show()
+            if (result.enhanceFailed) Toast.makeText(context, enhanceFailedText, Toast.LENGTH_LONG).show()
+        }
+    }
+
     if (pickerOpen) SongPickerDialog(state) { pickerOpen = false }
+
+    if (sheetOpen) {
+        PosterExportSheet(
+            state = state,
+            options = options,
+            progress = exportProgress,
+            busy = busy,
+            onDismiss = { if (!busy) sheetOpen = false },
+            onSave = { withStoragePermission { startExport(false) } },
+            onShare = { startExport(true) },
+        )
+    }
 
     Column(modifier = Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()) {
         Row(
@@ -408,14 +411,8 @@ private fun PosterScreen(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
-            IconButton(
-                enabled = !busy && state.songs.isNotEmpty(),
-                onClick = { runExport(true, PosterOutput.PICTURE) },
-            ) {
-                Icon(MoralistIcons.Outlined.Share, contentDescription = stringResource(Res.string.poster_share))
-            }
-            IconButton(enabled = !busy && state.songs.isNotEmpty(), onClick = ::requestSave) {
-                Icon(MoralistIcons.Outlined.Download, contentDescription = stringResource(Res.string.poster_save))
+            IconButton(enabled = state.songs.isNotEmpty(), onClick = { sheetOpen = true }) {
+                Icon(MoralistIcons.Outlined.Share, contentDescription = stringResource(Res.string.poster_export_title))
             }
         }
 
@@ -425,49 +422,34 @@ private fun PosterScreen(
         ) {
             val ratio = state.format.ratioW.toFloat() / state.format.ratioH
             val previewWidth = min(maxWidth.value, maxHeight.value * ratio).dp
-            val watermarkOn = state.watermarkOn
-            val cardMarks = state.songs.indices.map { state.cardFor(it).watermark }
-            key(watermarkOn, cardMarks) {
-                Canvas(
-                    modifier =
-                        Modifier
-                            .size(previewWidth, previewWidth / ratio)
-                            .clip(MaterialTheme.shapes.medium)
-                            .pointerInput(tab, selectedCard) {
-                                if (tab == PosterTab.CARDS) {
-                                    detectTransformGestures { _, pan, zoom, rotation ->
-                                        val card = state.songs.getOrNull(selectedCard)?.let { state.cards[it.id] }
-                                        if (card != null) {
-                                            card.x = (card.x + pan.x / size.width).coerceIn(-0.2f, 1.2f)
-                                            card.y = (card.y + pan.y / size.height).coerceIn(-0.2f, 1.2f)
-                                            card.size = (card.size * zoom).coerceIn(0.12f, 1.1f)
-                                            card.rotation = (card.rotation + rotation).coerceIn(-90f, 90f)
-                                        }
+            Canvas(
+                modifier =
+                    Modifier
+                        .size(previewWidth, previewWidth / ratio)
+                        .clip(MaterialTheme.shapes.medium)
+                        .pointerInput(tab, selectedCard) {
+                            if (tab == PosterTab.CARDS) {
+                                detectTransformGestures { _, pan, zoom, rotation ->
+                                    val card = state.songs.getOrNull(selectedCard)?.let { state.cards[it.id] }
+                                    if (card != null) {
+                                        card.x = (card.x + pan.x / size.width).coerceIn(-0.2f, 1.2f)
+                                        card.y = (card.y + pan.y / size.height).coerceIn(-0.2f, 1.2f)
+                                        card.size = (card.size * zoom).coerceIn(0.12f, 1.1f)
+                                        card.rotation = (card.rotation + rotation).coerceIn(-90f, 90f)
                                     }
                                 }
-                            },
-                ) {
-                    val scale = size.width / POSTER_WIDTH
-                    drawIntoCanvas { canvas ->
-                        val native = canvas.nativeCanvas
-                        native.save()
-                        native.scale(scale, scale)
-                        PosterRenderer.draw(native, POSTER_WIDTH, state.posterHeight, state, -1f, if (tab == PosterTab.CARDS) selectedCard else -1)
-                        native.restore()
-                    }
+                            }
+                        },
+            ) {
+                val scale = size.width / POSTER_WIDTH
+                drawIntoCanvas { canvas ->
+                    val native = canvas.nativeCanvas
+                    native.save()
+                    native.scale(scale, scale)
+                    PosterRenderer.draw(native, POSTER_WIDTH, state.posterHeight, state, -1f, if (tab == PosterTab.CARDS) selectedCard else -1)
+                    native.restore()
                 }
             }
-        }
-
-        Row(
-            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            FilterChip(
-                selected = state.watermarkOn,
-                onClick = { state.watermarkOn = !state.watermarkOn },
-                label = { Text(stringResource(Res.string.poster_watermark)) },
-            )
         }
 
         Row(
@@ -486,7 +468,6 @@ private fun PosterScreen(
                                 PosterTab.CARDS -> stringResource(Res.string.poster_tab_cards)
                                 PosterTab.STYLE -> stringResource(Res.string.poster_tab_style)
                                 PosterTab.TEXT -> stringResource(Res.string.poster_tab_text)
-                                PosterTab.EXPORT -> stringResource(Res.string.poster_tab_export)
                             },
                         )
                     },
@@ -498,17 +479,13 @@ private fun PosterScreen(
             modifier =
                 Modifier
                     .fillMaxWidth()
-                    .heightIn(max = 300.dp)
+                    .heightIn(max = 340.dp)
                     .verticalScroll(rememberScrollState())
                     .padding(horizontal = 16.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             when (tab) {
-                PosterTab.SONGS ->
-                    SongsPanel(
-                        state = state,
-                        onAddMore = { pickerOpen = true },
-                    )
+                PosterTab.SONGS -> SongsPanel(state = state, onAddMore = { pickerOpen = true })
                 PosterTab.PHOTO ->
                     PhotoPanel(
                         state = state,
@@ -519,25 +496,6 @@ private fun PosterScreen(
                 PosterTab.CARDS -> CardsPanel(state, selectedCard) { selectedCard = it }
                 PosterTab.STYLE -> StylePanel(state)
                 PosterTab.TEXT -> TextPanel(state)
-                PosterTab.EXPORT ->
-                    ExportPanel(
-                        output = output,
-                        onOutput = { output = it },
-                        seconds = seconds,
-                        onSeconds = { seconds = it },
-                        hd = hdExport,
-                        onHd = { hdExport = it },
-                        progress = exportProgress,
-                        busy = busy || state.songs.isEmpty(),
-                        onSave = {
-                            if (output == PosterOutput.PICTURE) {
-                                requestSave()
-                            } else {
-                                withStoragePermission { runExport(false) }
-                            }
-                        },
-                        onShare = { runExport(true) },
-                    )
             }
         }
     }
