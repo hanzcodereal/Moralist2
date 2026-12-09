@@ -21,9 +21,6 @@ import kotlin.math.max
 import kotlin.math.roundToInt
 
 object PosterVideo {
-    private const val FPS = 30
-    private const val SD_WIDTH = 720
-    private const val HD_WIDTH = 1080
     private const val MOTION_SECONDS = 3
     private const val TIMEOUT_US = 10_000L
 
@@ -33,7 +30,9 @@ object PosterVideo {
         state: PosterState,
         seconds: Int,
         width: Int,
+        fps: Int,
         target: File,
+        audio: PosterAudio.Result?,
         onProgress: (Int) -> Unit,
     ): Boolean =
         withContext(Dispatchers.Default) {
@@ -42,7 +41,7 @@ object PosterVideo {
             val format = MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC, videoWidth, videoHeight)
             format.setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface)
             format.setInteger(MediaFormat.KEY_BIT_RATE, if (width >= 1000) 12_000_000 else 6_000_000)
-            format.setInteger(MediaFormat.KEY_FRAME_RATE, FPS)
+            format.setInteger(MediaFormat.KEY_FRAME_RATE, fps)
             format.setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 1)
             var codecRef: MediaCodec? = null
             var muxerRef: MediaMuxer? = null
@@ -60,6 +59,7 @@ object PosterVideo {
                 muxerRef = muxer
                 val info = MediaCodec.BufferInfo()
                 var track = -1
+                var audioTrack = -1
                 var written = 0L
 
                 fun drain(endOfStream: Boolean) {
@@ -69,6 +69,7 @@ object PosterVideo {
                             index == MediaCodec.INFO_TRY_AGAIN_LATER -> if (!endOfStream) return
                             index == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> {
                                 track = muxer.addTrack(codec.outputFormat)
+                                audioTrack = if (audio != null) muxer.addTrack(audio.format) else -1
                                 muxer.start()
                                 muxerStarted = true
                             }
@@ -78,7 +79,7 @@ object PosterVideo {
                                 if (info.size > 0 && buffer != null && muxerStarted) {
                                     buffer.position(info.offset)
                                     buffer.limit(info.offset + info.size)
-                                    info.presentationTimeUs = written * 1_000_000L / FPS
+                                    info.presentationTimeUs = written * 1_000_000L / fps
                                     muxer.writeSampleData(track, buffer, info)
                                     written++
                                 }
@@ -89,7 +90,7 @@ object PosterVideo {
                     }
                 }
 
-                val total = seconds * FPS
+                val total = seconds * fps
                 val scaleX = videoWidth / POSTER_WIDTH
                 val scaleY = videoHeight / state.posterHeight
                 for (frame in 0 until total) {
@@ -107,6 +108,13 @@ object PosterVideo {
                 }
                 codec.signalEndOfInputStream()
                 drain(true)
+                if (audio != null && audioTrack >= 0 && muxerStarted) {
+                    val audioInfo = MediaCodec.BufferInfo()
+                    for (sample in audio.samples) {
+                        audioInfo.set(0, sample.data.size, sample.presentationTimeUs, sample.flags)
+                        muxer.writeSampleData(audioTrack, java.nio.ByteBuffer.wrap(sample.data), audioInfo)
+                    }
+                }
                 onProgress(100)
                 muxerStarted && written > 0
             } catch (error: Exception) {
@@ -160,14 +168,15 @@ object PosterVideo {
     suspend fun makeMotionPhoto(
         context: Context,
         state: PosterState,
-        hd: Boolean,
+        width: Int,
+        fps: Int,
         onProgress: (Int) -> Unit,
     ): Boolean =
         withContext(Dispatchers.IO) {
             val temp = File(context.cacheDir, "motion_tmp.mp4")
             try {
-                if (!encode(state, MOTION_SECONDS, if (hd) HD_WIDTH else SD_WIDTH, temp) { onProgress(it * 9 / 10) }) return@withContext false
-                val still = PosterExport.render(state, if (hd) 2f else 1f)
+                if (!encode(state, MOTION_SECONDS, width, fps, temp, null) { onProgress(it * 9 / 10) }) return@withContext false
+                val still = PosterExport.render(state, width / POSTER_WIDTH)
                 val data = buildMotionPhoto(still, temp.readBytes())
                 val ok = saveBytes(context, data, "MVIMG_${System.currentTimeMillis()}.jpg", "image/jpeg", Environment.DIRECTORY_PICTURES)
                 onProgress(100)
@@ -183,13 +192,15 @@ object PosterVideo {
         context: Context,
         state: PosterState,
         seconds: Int,
-        hd: Boolean,
+        width: Int,
+        fps: Int,
+        audio: PosterAudio.Result?,
         onProgress: (Int) -> Unit,
     ): File? =
         withContext(Dispatchers.IO) {
             val directory = File(context.cacheDir, "images").apply { mkdirs() }
             val file = File(directory, "poster.mp4")
-            if (!encode(state, seconds, if (hd) HD_WIDTH else SD_WIDTH, file, onProgress)) return@withContext null
+            if (!encode(state, seconds, width, fps, file, audio, onProgress)) return@withContext null
             file
         }
 
